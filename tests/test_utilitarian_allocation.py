@@ -137,6 +137,23 @@ def test_an_off_grid_site_is_served_in_full_on_a_full_network(tmp_path) -> None:
     assert alone.alpha_by_site[("a", "s1")] == pytest.approx(1.0, abs=1e-6)
 
 
+def test_identical_off_grid_sites_are_both_served_exactly_in_full(tmp_path) -> None:
+    # Week 1, Submission 2: two identical 500 MW off-grid sites at one bus,
+    # next to grid sites that fill the room.  The floor weight alone left one
+    # of them at 0.99; off-grid sites are now fixed at exactly 1.
+    artifact = _artifact(tmp_path / "full", lambda t: 90.0)
+    sites = [
+        AllocationSite("a", "s1", "2", 500.0, (500.0,) * HORIZON, generator_mw=500.0),
+        AllocationSite("b", "s1", "2", 500.0, (500.0,) * HORIZON, generator_mw=500.0),
+        AllocationSite("c", "s1", "2", 30.0, (30.0,) * HORIZON),
+        AllocationSite("d", "s1", "2", 100.0, (100.0,) * HORIZON, generator_mw=75.0),
+    ]
+    result = allocate_sites(artifact, sites, period_indices=PERIODS)
+    assert result.alpha_by_site[("a", "s1")] == 1.0
+    assert result.alpha_by_site[("b", "s1")] == 1.0
+    assert result.alpha_by_site[("c", "s1")] < 1.0
+
+
 def test_a_battery_lifts_a_site_limited_by_two_evening_hours(tmp_path) -> None:
     artifact = _dip(tmp_path)
     without = _fractions(artifact, _plan("a", 100.0))["a"]

@@ -18,9 +18,11 @@ allocation solves
   so the allocation is unique and does not depend on the solver's choice
   among optimal vertices; sites that tie in stage 1 get the same alpha.
 
-A site with ``G_i = C_i`` asks nothing of the grid; its weight is floored at
-``GRID_WEIGHT_FLOOR * C_i`` so that its alpha is still determined (it is 1,
-since such a site can always serve itself).
+A site with ``G_i >= C_i`` asks nothing of the grid and can always serve
+itself, so its alpha is fixed at 1 in the master problem.  (Its weight, floored
+at ``GRID_WEIGHT_FLOOR * C_i``, is too small for the tie-break to pin its alpha
+to 1 within the QP tolerance: two identical off-grid sites at one bus came out
+at 1 and 0.99 in Week 1, Submission 2.)
 
 ``alpha`` is the same in every period, so the periods are coupled only
 through alpha (and, within a day, through storage).  The problem is solved by
@@ -587,24 +589,32 @@ def grid_weight_mw(site: AllocationSite) -> float:
     return max(site.capacity_mw - site.generator_mw, GRID_WEIGHT_FLOOR * site.capacity_mw)
 
 
+def is_off_grid(site: AllocationSite) -> bool:
+    """``G >= C``: the site never needs the grid, so its alpha is 1."""
+    return site.generator_mw >= site.capacity_mw
+
+
 def _solve_master(
     weights_mw: Sequence[float],
     cuts: Sequence[tuple[list[float], float]],
     *,
     minimum_total: float | None,
+    off_grid: Sequence[bool] | None = None,
 ) -> list[float] | None:
     """Stage 1 (``minimum_total`` None) or stage 2 master over alpha;
-    ``None`` when the cuts leave no alpha."""
+    ``None`` when the cuts leave no alpha.  Sites flagged ``off_grid`` are
+    fixed at alpha = 1."""
     Highs, HighsModelStatus, _HighsVarType, inf = _highs()
     highs = Highs()
     highs.setOptionValue("output_flag", False)
     count = len(weights_mw)
     scale = max(weights_mw)
     weights = [weight / scale for weight in weights_mw]
-    for weight in weights:
+    off_grid = list(off_grid) if off_grid is not None else [False] * count
+    for weight, fixed in zip(weights, off_grid):
         # Stage 1 maximizes sum w alpha; stage 2 minimizes
         # sum w (1 - alpha)^2 = sum w alpha^2 - 2 w alpha + const.
-        highs.addVariable(lb=0.0, ub=1.0, obj=-weight if minimum_total is None else -2.0 * weight)
+        highs.addVariable(lb=1.0 if fixed else 0.0, ub=1.0, obj=-weight if minimum_total is None else -2.0 * weight)
     for gradient, rhs in cuts:
         nonzero = [(index, value) for index, value in enumerate(gradient) if value != 0.0]
         highs.addRow(-inf, rhs, len(nonzero), [index for index, _ in nonzero], [value for _, value in nonzero])
@@ -689,6 +699,7 @@ def allocate_sites(
 def _allocate(sites, requested: float, pool: _DayPool) -> AllocationResult | None:
     capacities = [site.capacity_mw for site in sites]
     weights = [grid_weight_mw(site) for site in sites]
+    off_grid = [is_off_grid(site) for site in sites]
     cuts: list[tuple[list[float], float]] = []
     iterations = 0
     max_shed = 0.0
@@ -720,7 +731,7 @@ def _allocate(sites, requested: float, pool: _DayPool) -> AllocationResult | Non
             iterations += 1
             if iterations > MAX_ITERATIONS:
                 raise DCOPFUnresolved("allocation did not converge")
-            alphas = _solve_master(weights, cuts, minimum_total=minimum_total)
+            alphas = _solve_master(weights, cuts, minimum_total=minimum_total, off_grid=off_grid)
             if alphas is None:
                 return None
             middle = [c + IN_OUT_STEP * (a - c) for a, c in zip(alphas, core)]
@@ -771,14 +782,18 @@ def _allocate(sites, requested: float, pool: _DayPool) -> AllocationResult | Non
     best_total = sum(w * a for w, a in zip(weights, stage_one))
     # Test served capacity, not the weighted total: off-grid sites carry
     # only a floor weight but are fully served.
-    if sum(c * a for c, a in zip(capacities, stage_one)) <= EMPTY_TOTAL_MW:
-        # No room at all (e.g. Submission 1 filled these buses): every
+    if sum(c * a for c, a, fixed in zip(capacities, stage_one, off_grid) if not fixed) <= EMPTY_TOTAL_MW:
+        # No room at all (e.g. Submission 1 filled these buses): every grid
         # fraction is zero, and the tie-break problem would be degenerate.
-        stage_one = [0.0] * len(capacities)
-        best_total = 0.0
+        stage_one = [1.0 if fixed else 0.0 for fixed in off_grid]
+        best_total = sum(w * a for w, a in zip(weights, stage_one))
     minimum_total = best_total * (1.0 - TOTAL_RELATIVE_TOLERANCE)
-    requested_grid = sum(weights)
-    alphas = solve_stage(minimum_total, stage_one) if 0.0 < best_total < requested_grid else stage_one
+    grid_total = sum(w * a for w, a, fixed in zip(weights, stage_one, off_grid) if not fixed)
+    alphas = (
+        solve_stage(minimum_total, stage_one)
+        if 0.0 < grid_total < sum(w for w, fixed in zip(weights, off_grid) if not fixed)
+        else stage_one
+    )
     if alphas is None:
         raise DCOPFUnresolved("allocation tie-break found no point at the stage-1 total")
     return AllocationResult(
