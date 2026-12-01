@@ -1005,6 +1005,39 @@ def test_scoring_settles_grid_purchase_at_each_site_bus():
     assert score_b.energy_cost == 34.0
 
 
+def test_grid_purchases_are_settled_at_the_capped_lmp():
+    # A congested line can push an LMP far above any offer; the rules cap the
+    # settlement price (and negative LMPs settle at zero).
+    dispatch = SimpleNamespace(
+        periods=(
+            SimpleNamespace(
+                period_index=0,
+                submitted_load_mw_by_team={"team-a": 3.0},
+                generator_dispatch_mw_by_team={"team-a": {}},
+                grid_purchase_mw_by_team={"team-a": 3.0},
+                grid_purchase_mw_by_team_by_bus={"team-a": {"B1": 2.0, "B2": 1.0}},
+                dcopf=SimpleNamespace(balance_dual_by_bus={"B1": 1_000_000.0, "B2": -40.0}),
+            ),
+        ),
+    )
+    plan = TeamPlan("team-a", (ConnectionPlan("site-a", "B1", 2.0, (1.0,)), ConnectionPlan("site-b", "B2", 1.0, (1.0,))))
+    capped = BatchScoringRules(rules_version="test-v1", it_value_per_mwh=(100.0,), energy_price_per_mwh=(),
+                               energy_price_cap_per_mwh=5000.0)
+    uncapped = BatchScoringRules(rules_version="test-v1", it_value_per_mwh=(100.0,), energy_price_per_mwh=())
+
+    assert _score_team(plan, dispatch, capped, submission_number=2).energy_cost == 2.0 * 5000.0
+    assert _score_team(plan, dispatch, uncapped, submission_number=2).energy_cost == 2.0 * 1_000_000.0
+    with pytest.raises(ValueError, match="energy_price_cap_per_mwh"):
+        BatchScoringRules(rules_version="test-v1", it_value_per_mwh=(100.0,), energy_price_cap_per_mwh=0.0)
+
+
+def test_released_rules_cap_settlement_prices_at_5000():
+    from ercot_game.release_config import CANONICAL_ENERGY_PRICE_CAP_PER_MWH, canonical_release_rules_path
+
+    rules = batch_evaluation.load_scoring_rules(canonical_release_rules_path())
+    assert rules.energy_price_cap_per_mwh == CANONICAL_ENERGY_PRICE_CAP_PER_MWH == 5000.0
+
+
 def test_submission_one_excludes_energy_purchase_cost_and_submission_two_uses_joint_lmp():
     dispatch = SimpleNamespace(
         periods=(

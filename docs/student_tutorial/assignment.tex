@@ -67,7 +67,7 @@ to the Texas grid as quickly and as profitably as possible. The grid is a
     multiperiod economic dispatch to help integrate more load into the network
     (\S3 of the tutorial).
 \end{itemize}
-A team's sites may add up to at most \alert{0.5\,GW} (500\MW) of connection
+A team's sites may add up to at most \alert{1.5\,GW} (1{,}500\MW) of connection
 capacity per submission.
 
 \paragraph{The game.} You are not alone on the grid. Every team's plan is
@@ -120,8 +120,9 @@ Round & Dates & Submission 1 due & Submission 2 due & Grid energy cost\\
     every team's Submission 1 load/generation/storage becomes part of the base
     system. List \alert{only new sites} and they compete for the room that is
     left.
-  \item Everything \alert{resets} between weeks, so you can use what you
-    learned the week before.
+  \item Everything \alert{resets} between weeks. \alert{From Week 2} the cap is
+    1.5\,GW, every generator in the dataset is available, and every line's
+    rating is 90\% of its dataset value (\S7 of the tutorial).
   \item \alert{What you submit:} one CSV per team per submission, named
     \code{team{x}_week{x}_sub{x}.csv} (e.g., \code{team07_week2_sub1.csv}) and
     uploaded to \alert{BrightSpace}. Check it first with
@@ -147,7 +148,7 @@ capital $-$ storage capital $-$ site cost.
 Term & Value & How it is charged\\
 \midrule
 IT value & \$1,000 per MWh & For every MWh of your load \alert{that is actually served}.\\
-Energy cost & LMP at your site & Grid purchases times the LMP. \alert{Week 3 only.}\\
+Energy cost & LMP at your site & Grid purchases times the LMP, capped at \$5,000/MWh. \alert{Week 3 only.}\\
 Generator operation & \$80/\$150/\$250 per MWh & First 25\% / next 50\% / last 25\% of capacity.\\
 Generator capital & \$2.0M per MW & Once, on the allocated generator capacity $\alpha G$.\\
 Storage capital & \$400k/MW + \$250k/MWh & Once, on $\alpha P$ and $\alpha B$; a 4-hour battery costs \$1.4M per MW.\\
@@ -172,9 +173,9 @@ The project counts for \alert{40 points} of the final grade:
     Week 2 and Week 3 submission scores.
     \begin{itemize}
       \item \alert{5 absolute points}: $5 \times \min\!\big(1, \max(0,
-        S/(2B))\big)$, where $B = \$24.84$B is the final score $S$ of a
-        reference team that runs its full 0.5\,GW off the grid ($G = C$):
-        \$12.42B in each of W2S1 and W3S1, and \$0 in W2S2 and W3S2 (no new sites).
+        S/(2B))\big)$, where $B = \$74.51$B is the final score $S$ of a
+        reference team that runs its full 1.5\,GW off the grid ($G = C$):
+        \$37.25B in each of W2S1 and W3S1 and \$0 in each Submission 2.
       \item \alert{5 rank points}: 5, 4, 3, 2, or 1 for the top 20\%,
         20--40\%, 40--60\%, 60--80\%, or bottom 20\% of teams.
     \end{itemize}
@@ -189,7 +190,7 @@ Minghao Mou (\code{mmou@purdue.edu}) within 7 days of the results release.
 \assignsection{Resources and links}{asg:resources}
 
 \begin{itemize}[leftmargin=*]
-  \item \alert{Tutorial} (\code{docs/student_tutorial/tutorial.pdf} in the repository): setup (\S4), an AI-agent walkthrough (\S6), and strategy (\S11).
+  \item \alert{Tutorial} (\code{docs/student_tutorial/tutorial.pdf}): setup (\S4), AI walkthrough (\S6), strategy (\S11).
   \item \alert{Code and data}:
     \url{https://github.com/MhaoMou/ercot-connection-game/}.
   \item \alert{Discord}: \url{https://discord.gg/5E7cSeH2jj}.

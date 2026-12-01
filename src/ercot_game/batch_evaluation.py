@@ -134,6 +134,10 @@ class BatchScoringRules:
     max_generator_to_connection_ratio: float = 1.0
     # Cap on a team's total connection capacity per submission (None: no cap).
     max_team_connection_capacity_mw: float | None = None
+    # Grid purchases are settled at min(LMP, cap): a congested line can raise
+    # a bus's LMP far above any offer, and ERCOT caps settlement prices
+    # (None: no cap).
+    energy_price_cap_per_mwh: float | None = None
 
     def __post_init__(self) -> None:
         for field_name in ("it_value_per_mwh", "energy_price_per_mwh", "period_weight_hours"):
@@ -162,6 +166,8 @@ class BatchScoringRules:
                 self.max_team_connection_capacity_mw,
                 positive=True,
             )
+        if self.energy_price_cap_per_mwh is not None:
+            _validate_rule_number("energy_price_cap_per_mwh", self.energy_price_cap_per_mwh, positive=True)
         _validate_rule_number("site_cost_per_site", self.site_cost_per_site, nonnegative=True)
         _validate_rule_number("site_cost_per_mw", self.site_cost_per_mw, nonnegative=True)
         _validate_rule_number("infeasible_score", self.infeasible_score)
@@ -353,6 +359,11 @@ def load_scoring_rules(
             None
             if payload.get("max_team_connection_capacity_mw") is None
             else float(payload["max_team_connection_capacity_mw"])
+        ),
+        energy_price_cap_per_mwh=(
+            None
+            if payload.get("energy_price_cap_per_mwh") is None
+            else float(payload["energy_price_cap_per_mwh"])
         ),
     )
 
@@ -596,7 +607,7 @@ def _score_team(
 
             def settlement_price(bus_id: str) -> float:
                 if bus_id in lmp_by_bus:
-                    return max(0.0, float(lmp_by_bus[bus_id]))
+                    return capped_lmp(float(lmp_by_bus[bus_id]), rules.energy_price_cap_per_mwh)
                 if period_index >= len(rules.energy_price_per_mwh):
                     raise ValueError(
                         "Submission 2 requires a dispatch LMP for every grid purchase "
@@ -698,6 +709,12 @@ def _score_team(
         competition_scope="joint",
         submission_key=submission_key,
     )
+
+
+def capped_lmp(lmp: float, cap: float | None) -> float:
+    """Settlement price of a grid purchase: the LMP floored at 0 and capped."""
+    price = max(0.0, lmp)
+    return price if cap is None else min(price, cap)
 
 
 def _energy_cost_enabled(submission_number: int | None, energy_cost_enabled: bool | None) -> bool:

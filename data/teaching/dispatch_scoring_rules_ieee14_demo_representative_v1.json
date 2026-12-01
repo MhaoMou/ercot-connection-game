@@ -381,7 +381,7 @@
     7.023581541
   ],
   "max_generator_to_connection_ratio": 1.0,
-  "max_team_connection_capacity_mw": 500.0,
+  "max_team_connection_capacity_mw": 1500.0,
   "generator_capital_cost_per_mw": 2000000.0,
   "site_cost_per_mw": 25000000.0,
   "infeasible_score": 0.0,
@@ -438,5 +438,7 @@
     "evaluator_mapping": "Storage operating cost is not charged; one exact daily cycle per representative day, starting and ending at half energy."
   },
   "allocation_rule": "When the submitted plans do not fit the grid together, every site i gets a fraction alpha_i in [0, 1] that scales its connection, generator and storage capacities. A site's generator is behind the meter, so the site asks the grid for w_i = C_i - G_i (storage is dispatched by the grid and is not subtracted). The fractions maximize the total grid request served, sum_i alpha_i w_i, over the 120 periods (storage cycling daily); ties are broken by minimizing sum_i w_i (1 - alpha_i)^2, which makes the allocation unique and gives sites that tie the same fraction. A site with G_i = C_i asks nothing of the grid and is always served in full. There is no minimum allocation. Capital is charged on the allocated capacities.",
-  "max_team_connection_capacity_basis": "Each team may request at most 1,000 MW of connection capacity in total per submission. The reference plan for absolute points is 1,000 MW run off the grid (G = C)."
+  "max_team_connection_capacity_basis": "Each team may request at most 1,500 MW of connection capacity in total per submission. With every generator available and branch limits at 90% (package revision 2) the peak-hour generation reserve is about 18.1 GW, so ten teams at the cap (15 GW) stay below it and transmission lines, not generation, decide who is cut. The reference plan for absolute points is 1,500 MW run off the grid (G = C).",
+  "energy_price_cap_per_mwh": 5000.0,
+  "energy_price_cap_basis": "Grid purchases are settled at the bus LMP floored at $0 and capped at $5,000/MWh. A congested line can push a bus's LMP far above any generator offer; ERCOT caps settlement prices at $5,000/MWh."
 }

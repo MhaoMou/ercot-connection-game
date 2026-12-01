@@ -238,11 +238,15 @@ def branch_loading(
     return {branch_id: (peak[branch_id], near[branch_id]) for branch_id in limits}, hours
 
 
-def bus_prices(dispatch_dir: str | Path) -> tuple[dict[str, float], dict[str, float]]:
+def bus_prices(
+    dispatch_dir: str | Path, price_cap: float | None = None
+) -> tuple[dict[str, float], dict[str, float]]:
     """Average and highest LMP per bus over the evaluated hours ($/MWh).
 
     Reads ``balance_dual_by_bus`` from every ``period_*.json`` in ``dispatch_dir``.
-    Prices are system outputs and reveal nothing about any team's plan.
+    Prices are system outputs and reveal nothing about any team's plan.  With
+    ``price_cap`` each hourly LMP is shown at most at the cap, the price grid
+    purchases are settled at.
     """
     total: dict[str, float] = {}
     peak: dict[str, float] = {}
@@ -253,7 +257,7 @@ def bus_prices(dispatch_dir: str | Path) -> tuple[dict[str, float], dict[str, fl
             continue
         hours += 1
         for bus_id, value in prices.items():
-            value = float(value)
+            value = float(value) if price_cap is None else min(float(value), price_cap)
             total[bus_id] = total.get(bus_id, 0.0) + value
             peak[bus_id] = max(peak.get(bus_id, value), value)
     if not hours:
@@ -932,6 +936,7 @@ def build_map(
     dispatch_dir: str | Path | None = None,
     title: str = "Grid map",
     subtitle: str = "",
+    price_cap: float | None = None,
 ) -> str:
     bus_ids, branches, base_load = load_network(artifact_dir)
     positions = load_or_create_layout(layout_path, bus_ids, branches)
@@ -948,7 +953,7 @@ def build_map(
     impacts: dict[str, list[tuple[str, float]]] = {}
     if dispatch_dir is not None:
         loading, hours = branch_loading(dispatch_dir, branches)
-        average_price, peak_price = bus_prices(dispatch_dir)
+        average_price, peak_price = bus_prices(dispatch_dir, price_cap)
         binding = [branch_id for branch_id, (peak, _) in loading.items() if peak >= NEAR_LIMIT_FRACTION]
         if binding:
             impacts = binding_line_impacts(artifact_dir, binding, peak_flow_sign(dispatch_dir, branches))
@@ -995,6 +1000,10 @@ def _parser() -> argparse.ArgumentParser:
         "--layout", type=Path, default=Path("data/teaching/activsg2000_geo_layout_v1.json"),
         help="stored bus layout (created if missing)",
     )
+    parser.add_argument(
+        "--price-cap", type=float, default=None,
+        help="show hourly LMPs at most at this price, $/MWh (default: the release's settlement price cap)",
+    )
     parser.add_argument("--title", default="Grid map")
     parser.add_argument("--subtitle", default="")
     parser.add_argument("--output", required=True, type=Path)
@@ -1007,6 +1016,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from .release_config import canonical_release_artifact_dir
 
         args.artifact_dir = canonical_release_artifact_dir()
+    if args.price_cap is None:
+        from .release_config import CANONICAL_ENERGY_PRICE_CAP_PER_MWH
+
+        args.price_cap = CANONICAL_ENERGY_PRICE_CAP_PER_MWH
     dispatch_dir = args.dispatch_dir
     if dispatch_dir is None and (args.evaluation_dir[-1] / "dispatch").is_dir():
         dispatch_dir = args.evaluation_dir[-1] / "dispatch"
@@ -1017,6 +1030,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         dispatch_dir=dispatch_dir,
         title=args.title,
         subtitle=args.subtitle,
+        price_cap=args.price_cap,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(svg, encoding="utf-8")

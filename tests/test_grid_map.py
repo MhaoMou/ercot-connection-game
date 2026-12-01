@@ -201,3 +201,14 @@ def test_binding_line_impacts_follow_the_flow_direction(tmp_path):
     assert dict(impacts["b12"]) == {"2": 1.0, "3": 1.0}
     # If the peak flow ran the other way, new load there would relieve it.
     assert binding_line_impacts(root, ["b12"], {"b12": -1.0})["b12"] == []
+
+
+def test_bus_prices_are_shown_at_most_at_the_settlement_cap(tmp_path) -> None:
+    from ercot_game.grid_map import bus_prices
+
+    for period, prices in enumerate(({"B1": 20.0, "B2": 900_000.0}, {"B1": 40.0, "B2": 30.0})):
+        (tmp_path / f"period_{period}.json").write_text(json.dumps({"balance_dual_by_bus": prices}), encoding="utf-8")
+    average, peak = bus_prices(tmp_path, price_cap=5000.0)
+    assert peak == {"B1": 40.0, "B2": 5000.0}
+    assert average == {"B1": 30.0, "B2": 2515.0}
+    assert bus_prices(tmp_path)[1]["B2"] == 900_000.0

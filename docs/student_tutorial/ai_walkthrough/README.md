@@ -7,8 +7,9 @@ AI agent" shows shortened versions of these; the files here are complete.
 **Recorded under an earlier draft.** The replies are kept exactly as the agent
 gave them. Since the session, the README was updated (it then still described
 the retired six-hour setup, which the agent noticed), and the generator rules
-changed to $2.0M/MW with at most two hours of full output per day (the agent
-quotes $1.5M/MW). The commands are shortened in places; for example
+changed: a generator now costs $2.0M/MW (the agent quotes $1.5M/MW), may be
+as large as its site (G <= C; the agent quotes G <= 0.5C), and may run at full
+output in every hour, with no run-hour limit. The commands are shortened in places; for example
 `ercot-game-preview` needs `--submissions-dir` and `--output` (see the tutorial).
 
 - **Agent:** a Claude coding agent (Opus 5.5), running in a fresh clone of this

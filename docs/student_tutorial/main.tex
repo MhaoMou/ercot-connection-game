@@ -142,7 +142,7 @@ to the Texas grid as quickly and as profitably as possible. The grid is a
     multiperiod economic dispatch to help integrate more load into the network
     (\cref{sec:model}).
 \end{itemize}
-A team's sites may add up to at most \alert{0.5\,GW} (500\MW) of connection
+A team's sites may add up to at most \alert{1.5\,GW} (1{,}500\MW) of connection
 capacity per submission.
 
 \paragraph{The game.} You are not alone on the grid. Every team's plan is
@@ -222,7 +222,7 @@ capital $-$ storage capital $-$ site cost.
 Term & Value & How it is charged\\
 \midrule
 IT value & \$1,000 per MWh & For every MWh of your load \alert{that is actually served}.\\
-Energy cost & LMP at your site & Grid purchases times the LMP. \alert{Week 3 only.}\\
+Energy cost & LMP at your site & Grid purchases times the LMP, capped at \$5,000/MWh. \alert{Week 3 only.}\\
 Generator operation & \$80/\$150/\$250 per MWh & First 25\% / next 50\% / last 25\% of capacity.\\
 Generator capital & \$2.0M per MW & Once, on the allocated generator capacity $\alpha G$.\\
 Storage capital & \$400k/MW + \$250k/MWh & Once, on $\alpha P$ and $\alpha B$; a 4-hour battery costs \$1.4M per MW.\\
@@ -247,8 +247,8 @@ The project counts for \alert{40 points} of the final grade:
     Week 2 and Week 3 submission scores.
     \begin{itemize}
       \item \alert{5 absolute points}: $5 \times \min\!\big(1, \max(0,
-        S/(2B))\big)$, where $B = \$24.84$B is the final score $S$ of a
-        reference team that runs its full 0.5\,GW off the grid ($G = C$).
+        S/(2B))\big)$, where $B = \$74.51$B is the final score $S$ of a
+        reference team that runs its full 1.5\,GW off the grid ($G = C$).
       \item \alert{5 rank points}: 5, 4, 3, 2, or 1 for the top 20\%,
         20--40\%, 40--60\%, 60--80\%, or bottom 20\% of teams.
     \end{itemize}
@@ -383,10 +383,9 @@ team_id,site_id,bus_id,connection_capacity_mw,generator_capacity_mw,storage_powe
   \item One \code{team_id} on every row; every \code{site_id} unique; every
     \code{bus_id} must exist in the representative data package.
   \item \alert{4 Capacities:} Connection capacity $C \ge 0$, generator capacity
-    $0 \le G \le 0.5\,C$, and storage either $P = B = 0$ or $B = 4P$.
-    A generator may run at most \alert{2 hours a day} at full output
-    ($2G$ MWh per representative day), a stand-in for the run-hour limits in
-    air permits for on-site engines~\cite{ecfr6366640,georgia2025permit}.
+    $0 \le G \le C$, and storage either $P = B = 0$ or $B = 4P$.
+    A generator may run at full output in \alert{every hour}; there is no
+    run-hour limit.
   \item In Submission 2, list \alert{only new sites}. Reusing a
     \code{site_id} of your Submission 1 makes the whole file invalid.
   \item File name: follow the format \alert{team\{x\}\_week\{x\}\_sub\{x\}.csv}, e.g., team07\_week2\_sub1.csv. Upload to: \alert{BrightSpace}.
@@ -419,7 +418,7 @@ IT value & \$1,000 per MWh & Paid for every MWh of your load \alert{that is actu
 Energy cost & \alert{L}ocational \alert{M}arginal \alert{P}rice (LMP) at your site & Grid purchases times the LMP, over ten years. \alert{Week 3 only; Weeks 1 and 2 have no energy cost.}\\
 Generator operating cost & \$80 / \$150 / \$250 per MWh & Piecewise: first 25\% of capacity at \$80, next 50\% at \$150, last 25\% at \$250, over ten years.\\
 Generator capital & \$2.0M per MW & On generator capacity, once, when it is built.\\
-Generator run hours & 2 h per day & Each representative day, a generator of $G$\MW{} may produce at most $2G$\MWh{}.\\
+Generator run hours & no limit & A generator of $G$\MW{} may produce up to $G$\MW{} in every hour.\\
 Storage capital & \$400k per MW + \$250k per MWh & Once, when it is built. A 4-hour battery costs \$1.4M per MW of power.\\
 Site cost & \$25M per MW & On connection capacity, once, when the site is built.\\
 \bottomrule
@@ -608,7 +607,7 @@ Storage power $P$ / energy $B$ & MW / MWh & Optional battery: either both zero, 
 \alert{You only choose sites and four capacities.} The grid operator decides how your
 generator and battery run in each operating period. Your generator and battery serve only
 your own load: they never export to the grid or to another team. The connection
-capacities of all your sites add up to at most \alert{0.5\,GW} (500\MW) per submission.
+capacities of all your sites add up to at most \alert{1.5\,GW} (1{,}500\MW) per submission.
 
 \subsection{Schedule and data}
 The schedule and the timeline are set out in \nameref{asg:rules}
@@ -734,10 +733,10 @@ so it is always served in full. Per MW it earns \$61.5M, pays \$25M of site
 cost and \$2.0M of generator capital, and burns fuel in every hour: at an
 average of \$157.5/MWh on the \$80/\$150/\$250 curve, that is \$9.7M over
 ten years. It nets about \$24.8M per MW, against about \$36.5M for a MW
-served from the grid. A team running its full 0.5\,GW off the grid scores
-\$12.42B in a submission. Summed over the four graded submissions (W2S1
-\$12.42B, W2S2 \$0, W3S1 \$12.42B, W3S2 \$0, since it adds no sites in
-Submission 2), that is the reference score $B = \$24.84$B for the absolute
+served from the grid. A team running its full 1.5\,GW off the grid scores
+\$37.25B in a submission. Summed over the four graded submissions (W2S1
+\$37.25B, W2S2 \$0, W3S1 \$37.25B, W3S2 \$0, since it adds no sites in
+Submission 2), that is the reference score $B = \$74.51$B for the absolute
 points. You beat it by
 getting load onto the grid where the grid has room.
 \end{keybox}
@@ -1322,9 +1321,23 @@ system load 58167 to 78177 MW; peak in period 109
 \end{lstlisting}
 Period 109 is 1~p.m.\ on the peak-load day.
 
-Without teams' plans the LMP is nearly the same everywhere, about \$18/MWh:
-\alert{the network is not congested.} So baseline prices
-will not tell you where to build. What matters is \alert{where the network still
+\alert{Generators (from Week 2).} The package is in its second revision: all
+544 generators are available in every hour, each between 0 and its
+\code{p_max_mw} (\code{status} is 1 and \code{p_min_mw} is 0 for every unit).
+At the peak, period 109, the load is 78.2\,GW against 96.3\,GW of generation,
+so about 18\,GW is spare. Every line's rating (\code{thermal_limit_mva}) is
+\alert{90\% of its rating in the source dataset}, a simple stand-in for the
+security margins that grid operators keep on their lines.
+So \alert{the limits that bind are transmission lines}, not
+total generation. In Week 1, 112 units (15.1\,GW) were switched
+off, only 3\,GW was spare at the peak, and generation set the limit
+everywhere.
+
+Without teams' plans the LMP averages about \$18/MWh, but it is not the same
+everywhere: \alert{a few lines are at their limits in every hour}, and the LMP
+differs across buses by about \$27--30/MWh in most hours and by up to \$219/MWh
+in the tightest hour. Baseline prices show where the
+network is already congested, but not how much room is left. What matters is \alert{where the network still
 has ``room'' once you add tens of MW.} Good places to start looking are buses with strong line connections, nearby generation with spare capacity, and little base load.
 
 \begin{promptbox}
@@ -1356,14 +1369,14 @@ load:
 \toprule
 Bus & Period 0 & Period 109 (peak)\\
 \midrule
-1001 & 391\MW & 332\MW\\
-1002 & 129\MW & 123\MW\\
-7419 & 687\MW & 248\MW\\
+1001 & 381\MW & 322\MW\\
+1002 & 126\MW & 119\MW\\
+7419 & 684\MW & 101\MW\\
 \bottomrule
 \end{tabular}
 \end{center}
 For all 2{,}000 buses, the smallest hosting capacity over the 120 periods has
-a median of 371\MW; one bus in ten is below 130\MW, and 146 buses can take more
+a median of 323\MW; one bus in ten is below 113\MW, and 112 buses can take more
 than 2{,}000\MW. Computing all $2{,}000 \times 120 = 240{,}000$ hosting
 capacities takes about 20 minutes on a 32-core server with Gurobi and roughly
 three hours on one laptop core with HiGHS, so screen first: compute the peak
@@ -1376,7 +1389,7 @@ also includes other teams.
 \begin{warningbox}
 Hosting capacity is computed as if your site were the only new load. Other
 teams' sites use up the same headroom. At the peak hour, bus 1002 can host
-123\MW{} on its own, but only about 81\MW{} if another team connects 60\MW{} at
+119\MW{} on its own, but only about 81\MW{} if another team connects 60\MW{} at
 the neighboring bus 1010. The hosting capacities of different buses do not add up,
 and the busier a part of the network becomes, the less room each site there
 has (\cref{sec:projection}).
@@ -1405,7 +1418,7 @@ Column & Rule\\
 \code{site_id} & Your own label for the site, unique within the file.\\
 \code{bus_id} & Must exist in the block's \code{bus.csv}.\\
 \code{connection_capacity_mw} & $C \ge 0$, in MW.\\
-\code{generator_capacity_mw} & $0 \le G \le C$, in MW. All your sites' $C$ add up to at most 0.5\,GW.\\
+\code{generator_capacity_mw} & $0 \le G \le C$, in MW. All your sites' $C$ add up to at most 1.5\,GW.\\
 \code{storage_power_mw} & $P \ge 0$, in MW.\\
 \code{storage_energy_mwh} & $B = 4P$, in MWh (both zero means no battery).\\
 \bottomrule
@@ -1577,11 +1590,12 @@ everyone else built.
 \alert{How big?} A MW served from the grid earns about \$36.5M over ten
 years after site cost; a MW run off the grid on your own generator about
 \$24.8M (\cref{sec:score}). You pay only for the capacity you are allocated,
-and your sites add up to at most 0.5\,GW. Grow grid-served capacity in steps
+and your sites add up to at most 1.5\,GW. Grow grid-served capacity in steps
 and watch where served load stops keeping up.
 
-\alert{Where?} Since baseline prices are flat, location matters through
-network headroom. Shortlist buses with a large hosting capacity
+\alert{Where?} Energy is free in Week 2, so there location matters through
+network headroom; in Week 3 the LMP at your bus counts too, and it rises
+where teams crowd. Shortlist buses with a large hosting capacity
 (\cref{sec:hc}), keep your request comfortably below it to leave room for other
 teams, and preview the same capacity at several of them.
 
@@ -1595,8 +1609,9 @@ your site need less of the network per MW served, which the allocation
 rewards (\cref{sec:projection}). Look at how your bus's hosting capacity
 varies over the day before you size one (\cref{sec:hc}).
 
-\alert{Storage?} With nearly flat prices, there is little to gain from buying
-low and selling high. Like a generator, a battery is mainly useful at a
+\alert{Storage?} Baseline prices differ between buses but barely move over the
+day (the system average stays between \$17 and \$22/MWh), so there is
+little to gain from buying low and selling high. Like a generator, a battery is mainly useful at a
 location where the network is tight in some operating periods. Remember that the preview
 does not dispatch storage, so it will not show this benefit.
 
@@ -1612,8 +1627,8 @@ treated in the joint evaluation with everyone else.
 Here is the game in miniature. Team A builds
 at bus 1002 and team B at the neighboring bus 1010, and each chooses between a
 small (50\MW) and a large (100\MW) site \alert{(only two options for simplicity)}. On its own, either bus could take
-100\MW: at the peak hour their hosting capacities are 123 and 135\MW{}.
-Together they cannot. Both teams build in Submission 1, and the evaluator
+100\MW: at the peak hour their hosting capacities are 119 and 141\MW{}.
+Both teams build in Submission 1, and the evaluator
 scores them on all 120 representative hours. Each served MW is worth about
 \$61.5M over ten years, and each built MW costs \$25M.
 
@@ -1624,40 +1639,39 @@ scores them on all 120 representative hours. Each served MW is worth about
 Payoffs, A / B (\$M) & B small (50\MW) & B large (100\MW)\\
 \midrule
 \multicolumn{3}{@{}l}{\emph{Weeks 1--2 (no energy cost)}}\\
-A small (50\MW) & 1,826 / 1,826 & 1,826 / 3,255\\
-A large (100\MW) & 3,653 / 1,564 & 3,653 / 1,564\\
+A small (50\MW) & 1,826 / 1,826 & 1,714 / 3,427\\
+A large (100\MW) & 3,427 / 1,714 & 2,570 / 2,570\\
 \midrule
 \multicolumn{3}{@{}l}{\emph{Week 3 (energy at LMP)}}\\
-A small (50\MW) & 1,772 / 1,772 & 1,336 / 2,320\\
-A large (100\MW) & 2,673 / 1,115 & 2,673 / 1,115\\
+A small (50\MW) & 1,774 / 1,774 & 1,344 / 2,635\\
+A large (100\MW) & 2,838 / 1,399 & 2,089 / 2,055\\
 \bottomrule
 \end{tabular}
 \end{center}
 
 \begin{itemize}[leftmargin=*]
-  \item \alert{Both small.} The grid can serve both sites in full.
-  \item \alert{B large, A small.} The combined plan is infeasible. The most
-    grid megawatts are served by keeping A's 50\MW{} and giving B what is left,
-    89.1\MW. B pays only for those 89.1\MW.
-  \item \alert{A large.} At the shared bottleneck a MW at bus 1002 uses a
-    little less of the line than a MW at 1010, so serving A first serves the
-    most in total: A gets its full 100\MW{} and B gets 42.8\MW{}, whether B
-    asked for 50 or 100. B pays only for the 42.8\MW{} it gets.
-  \item \alert{Week 3: congestion is expensive.} When the bottleneck is full,
-    the LMP at both buses rises, and energy costs hundreds of millions of
-    dollars per team instead of about \$55M.
+  \item \alert{Both small.} The grid serves both sites in full: 100\MW{} fits.
+  \item \alert{One large, or both large.} The most the two buses can take
+    together is 140.7\MW, so 150\MW{} and 200\MW{} do not fit. A MW at either
+    bus loads the shared bottleneck about equally, so every split of that room
+    serves the same grid MW, and the tie-break gives both sites the same
+    fraction. With one large site, both are cut to $\alpha = 0.94$ (93.8 and
+    46.9\MW): the small site loses room because its neighbor went large. With
+    both large, each gets 70.4\MW{} ($\alpha = 0.70$). Each team pays only for
+    what it is allocated.
+  \item \alert{Week 3: congestion is expensive.} With one or both sites large,
+    the bottleneck is full in many hours and the LMP at both buses rises:
+    energy costs each team \$315--792M instead of about \$52M.
 \end{itemize}
 
-Here A has a plan that is best whatever B does: going large (3,653 beats
-1,826 in Weeks 1--2, and 2,673 beats 1,772 or 1,336 in Week 3). This is a
-\alert{dominant strategy}. B's best reply is large when A is small; when A is
-large, B gets the same 42.8\MW{} either way. So the game settles with A large
-and B served only the room A leaves. Three lessons carry over to the real game:
-the rule rewards the site that serves the most grid MW per MW of the shared bottleneck, so
-small differences in location decide who gets the room; asking for more than
-you are allocated costs nothing, but does not get you more either; and your
-best plan depends on where the others build and how their buses share your
-bottlenecks.
+Here each team has a plan that is best whatever the other does: going large
+(3,427 beats 1,826, and 2,570 beats 1,714 in Weeks 1--2; the same holds in
+Week 3). This is a \alert{dominant strategy}, so the game settles with both
+large and both cut to 70\MW. Three lessons carry over to the real game:
+neighbors share bottlenecks, so the room one team takes is room the other
+loses; asking for more than you are allocated costs nothing, but does not get
+you more either; and in Week 3 a crowded bottleneck also raises the price you
+pay for every MWh you buy from the grid.
 
 
 \subsection{Run controlled experiments}
@@ -1705,7 +1719,7 @@ Message & What to do\\
 \msg{... must be non-negative} & Use zero or a positive number.\\
 \msg{... must be a finite decimal} & Use a plain number: no units, no blanks, no text.\\
 \msg{generator capacity cannot exceed connection capacity} & Lower $G$ to at most $C$, or raise $C$.\\
-\msg{total connection capacity cannot exceed ... MW per team} & Lower the $C$ of your sites so they add up to at most 0.5\,GW.\\
+\msg{total connection capacity cannot exceed ... MW per team} & Lower the $C$ of your sites so they add up to at most 1.5\,GW.\\
 \msg{storage energy must equal four times storage power} & Set $B = 4P$, or both to 0.\\
 \msg{CONFIGURATION ERROR: ...} & The command is wrong, not your file. For example, \code{--artifact-dir} must point to an existing scenario folder.\\
 \msg{scenario block validation_status is not passed} & The preview is pointing at an unreleased block. Use a block your instructor has released.\\
@@ -1733,7 +1747,7 @@ first three lines of my CSV are: [paste]. What is wrong and how do I fix it?
   \item The same \code{team_id} is used on every row, and every \code{site_id}
     is unique.
   \item Every \code{bus_id} exists in the block you are submitting for.
-  \item $G \le C$ at every site, all sites' $C$ add up to at most 0.5\,GW, and storage is either $(0,0)$ or $B = 4P$.
+  \item $G \le C$ at every site, all sites' $C$ add up to at most 1.5\,GW, and storage is either $(0,0)$ or $B = 4P$.
   \item For Submission 2, every Submission 1 row is unchanged.
   \item The checker prints \code{VALID} for the exact file you will upload.
   \item You can explain why you chose each bus and capacity.
@@ -1943,7 +1957,7 @@ loads~\cite{gong2024adaptive}. Each single-bus hosting capacity is where
 $\mathcal H$ meets one axis, so single-bus numbers \alert{do not add up}. When
 two buses share a bottleneck, $\mathcal H$ is much smaller than the box formed
 by their individual hosting capacities: on the game grid at the peak hour, bus
-1002 hosts 123\MW{} alone but only 81\MW{} with 60\MW{} at its neighbor 1010.
+1002 hosts 119\MW{} alone but only 81\MW{} with 60\MW{} at its neighbor 1010.
 The site allocation in \cref{sec:projection} picks a point in $\mathcal H$ for
 all teams' sites, which is why your service depends on where everyone else
 builds.
@@ -2071,8 +2085,8 @@ for bus in ["1001", "1002"]:
 \end{lstlisting}
 Output:
 \begin{lstlisting}
-1001 [391, 332]
-1002 [129, 123]
+1001 [381, 322]
+1002 [126, 119]
 \end{lstlisting}
 
 To find the hours with the highest system load, add up the bus loads:
@@ -2415,7 +2429,7 @@ choose sites on the network buses $k \in \mathcal K$. Team $i$'s strategy is
 \]
 where $x_{ik} = 1$ means that team $i$ builds a site at bus $k$, subject to
 \[
-  C_{ik} \le M x_{ik},\qquad G_{ik} \le 0.5\,C_{ik},\qquad B_{ik} = 4P_{ik}
+  C_{ik} \le M x_{ik},\qquad G_{ik} \le C_{ik},\qquad B_{ik} = 4P_{ik}
   \qquad \forall k,
 \]
 with $M$ a large constant. Write $\Sigma_i$ for the set of such strategies and
@@ -2879,8 +2893,9 @@ paths, when a team overshoots and is dropped (\cref{fig:ne-dynamics}).
 
 \paragraph{Adding a generator.} Finally we let each team add a private
 generator, $G \in \{0,\ 0.25r,\ 0.5r\}$, with sizes up to 2.6 times the
-bus's hosting capacity, under the game's rules: \$2.0M per MW of capital and
-at most two hours of full output per day. A generator still helps, but only a
+bus's hosting capacity, under an earlier draft of the rules: \$2.0M per MW of capital and
+at most two hours of full output per day. (The current rules have no
+run-hour limit: a generator may run in every hour.) A generator still helps, but only a
 little. Against each of the three equilibria above, a team's best response is
 260\MW{} with a 130\MW{} generator, which gains \$0.30B (3.8\%). From four
 starts, two best-response runs converged to an exact grid equilibrium with a
@@ -2891,8 +2906,8 @@ welfare rises from \$16.1B to about \$16.5B. Without the two-hour limit (and
 at \$1.5M/MW) the picture was very different: both teams moved to 480\MW{}
 with a 240\MW{} generator and scored \$10.9B each, because a generator that
 runs every hour turns cheap fuel into \$1{,}000/MWh of served load. The
-run-hour limit makes the generator what it is in practice, a device for the
-few tight hours of a day.
+two-hour limit made the generator a device for the few tight hours of a
+day; the current rules drop it, so a generator may run in every hour.
 
 \begin{figure}[htbp]
   \centering
@@ -2918,10 +2933,10 @@ few tight hours of a day.
     and it matters only in Week 3.
   \item Where the binding limit is system-wide (here, generation), location
     hardly matters and teams crowd the cheapest, roomiest buses.
-  \item \alert{Private generators help at the margin.} With two hours of
-    output per day, a modest generator lets a team ask a little more than its
+  \item \alert{Private generators help at the margin.} Under the earlier
+    two-hour limit, a modest generator lets a team ask a little more than its
     grid share, but the best size depends on what the others do, and
-    best-response dynamics may cycle. Without the run-hour limit, the largest
+    best-response dynamics may cycle. Without that limit, as in the current rules, the largest
     generator with a request of twice the grid share would beat every other
     plan.
   \item These are results on one small network, for one submission, on finite
@@ -2950,11 +2965,11 @@ Representative days & 5 days, 120 hours & Four medoid days from clustering the d
 Site cost & \$25M/MW & Cost of building an AI data center per MW of IT load: about \$10.7M/MW for the building and up to \$25M/MW with AI fit-out~\cite{jll2026dc}, or \$21--31M/MW including servers~\cite{morganstanley2024dc}.\\
 Generator capital & \$2.0M/MW & Installed cost of on-site gas engines and aeroderivative turbines for data centers, about \$1,700--2,000/kW~\cite{rabobank2026btm}; EIA reference costs are in the same range~\cite{eia2024generatorcosts}.\\
 Generator cap & $G \le C$, any hours & A site may carry its whole load on its own generator, which may run in every hour; with $G = C$ it can run off the grid. This makes off-grid operation the reference plan for the absolute points.\\
-Team cap & 0.5\,GW per submission & An instructional limit on each team's total connection capacity, so that scores stay bounded and comparable with the reference plan. It is one sixth of the network's aggregate hosting capacity (about 3.0\,GW), so the ten teams compete for room.\\
+Team cap & 1.5\,GW per submission & An instructional limit on each team's total connection capacity, so that scores stay bounded and comparable with the reference plan. With every generator available the peak-hour generation reserve is about 18\,GW, so ten teams at the cap (15\,GW) stay below it: transmission lines, not total generation, decide where load fits.\\
 Generator operating cost & \$80/150/250 per MWh & A rising cost curve for on-site gas generation with a diesel-backup premium; the exact shape is instructional~\cite{eia2025heatrate}.\\
 Storage capital & \$400k/MW + \$250k/MWh & Rounded from the 2028 moderate projection for four-hour batteries~\cite{nrel2023bess}; \$1.4M per MW of four-hour storage.\\
-Grid energy price & LMP from the dispatch & The bus-level dual price of the DCOPF; about \$17--20/MWh before students add load.\\
-Network & ACTIVSg2000 & Public synthetic Texas grid~\cite{activsg2000}; the load profiles are synthetic, not historical data.\\
+Grid energy price & LMP from the dispatch & The bus-level dual price of the DCOPF, settled at most at \$5,000/MWh (ERCOT's offer cap). Before students add load it averages about \$18/MWh, but some lines are at their limits in every hour and the price differs across buses by about \$27--30/MWh in most hours.\\
+Network & ACTIVSg2000 & Public synthetic Texas grid~\cite{activsg2000}. All 544 generators are available in every hour, between 0 and their maximum output, and every line's rating is 90\% of its rating in the dataset (both from Week 2); the load profiles are synthetic, not historical data.\\
 \bottomrule
 \end{tabularx}
 \end{center}
