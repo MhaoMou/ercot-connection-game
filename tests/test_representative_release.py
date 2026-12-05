@@ -363,6 +363,7 @@ def test_submission_two_runs_on_base_load_plus_submission_one_withdrawal(tmp_pat
     assert not scores["team-a"]["valid"]
     assert "already used in Submission 1: site-a1" in scores["team-a"]["failure_reason"]
     assert evaluation["rules"]["energy_cost_enabled"] is True
+    assert evaluation["rules"]["energy_price_cap_per_mwh"] == 5000.0
 
 
 # --- CLI defaults ---------------------------------------------------------------------

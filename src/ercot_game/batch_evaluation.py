@@ -2011,6 +2011,11 @@ def evaluate_csv_batch(
                 if rules.max_team_connection_capacity_mw is not None
                 else {}
             ),
+            **(
+                {"energy_price_cap_per_mwh": rules.energy_price_cap_per_mwh}
+                if rules.energy_price_cap_per_mwh is not None
+                else {}
+            ),
         },
         accepted_submissions=accepted,
         input_sha256_by_submission=input_hashes_by_submission,
