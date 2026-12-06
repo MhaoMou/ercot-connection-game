@@ -212,6 +212,28 @@ def served_load_by_bus(evaluation_dirs: Iterable[str | Path]) -> tuple[dict[str,
     return totals, served_sites
 
 
+def team_generation_by_bus(evaluation_dirs: Iterable[str | Path]) -> dict[str, float]:
+    """Sum the largest hourly output of every team generator per bus.
+
+    Team generators are must-run load offsets (each runs at min(G, site
+    load) in every hour), so this is the part of the served load that the
+    grid does not have to deliver.  Only per-bus totals are returned.
+    """
+    from .base_load import read_site_net_withdrawal
+
+    totals: dict[str, float] = {}
+    for directory in evaluation_dirs:
+        peak: dict[tuple[str, str], tuple[str, float]] = {}
+        for row in read_site_net_withdrawal(directory):
+            key = (str(row["team_id"]), str(row["site_id"]))
+            previous = peak.get(key, (row["bus_id"], 0.0))[1]
+            peak[key] = (str(row["bus_id"]), max(previous, float(row["generation_mw"])))
+        for bus_id, mw in peak.values():
+            if mw > 1e-9:
+                totals[bus_id] = totals.get(bus_id, 0.0) + mw
+    return totals
+
+
 def branch_loading(
     dispatch_dir: str | Path,
     branches: Sequence[MapBranch],
@@ -620,6 +642,7 @@ def render_svg(
     average_price_by_bus: Mapping[str, float] | None = None,
     peak_price_by_bus: Mapping[str, float] | None = None,
     impacts_by_branch: Mapping[str, Sequence[tuple[str, float]]] | None = None,
+    generation_by_bus: Mapping[str, float] | None = None,
 ) -> str:
     """Return a self-contained interactive SVG document."""
     width, margin = 1200, 40
@@ -634,6 +657,7 @@ def render_svg(
     average_price_by_bus = average_price_by_bus or {}
     peak_price_by_bus = peak_price_by_bus or {}
     impacts_by_branch = impacts_by_branch or {}
+    generation_by_bus = generation_by_bus or {}
     has_prices = bool(average_price_by_bus)
 
     def bus_label(bus_id: str) -> str:
@@ -813,6 +837,12 @@ def render_svg(
             existing, when = base_load_by_bus.get(bus_id, 0.0), "(base case)"
         tip = f"{bus_label(bus_id)}\nload {when}:\n  existing base load {existing:,.1f} MW"
         tip += f"\n  new data-center load (all teams): {mw:,.1f} MW\n  total {existing + mw:,.1f} MW"
+        generation = generation_by_bus.get(bus_id, 0.0)
+        if generation > 1e-9:
+            tip += (
+                f"\n  covered by team generators: {generation:,.1f} MW"
+                f"\n  served by the grid: {existing + mw - generation:,.1f} MW"
+            )
         if bus_id in average_price_by_bus:
             tip += (
                 f"\nenergy price over {hours} h:\n  average {average_price_by_bus[bus_id]:,.2f} $/MWh"
@@ -972,6 +1002,7 @@ def build_map(
         average_price_by_bus=average_price,
         peak_price_by_bus=peak_price,
         impacts_by_branch=impacts,
+        generation_by_bus=team_generation_by_bus(evaluation_dirs),
         title=title,
         subtitle=subtitle,
     )

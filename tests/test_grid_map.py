@@ -4,6 +4,7 @@ import xml.dom.minidom
 from ercot_game.grid_map import (
     MapBranch,
     served_load_by_bus,
+    team_generation_by_bus,
     branch_loading,
     compute_layout,
     main,
@@ -212,3 +213,24 @@ def test_bus_prices_are_shown_at_most_at_the_settlement_cap(tmp_path) -> None:
     assert peak == {"B1": 40.0, "B2": 5000.0}
     assert average == {"B1": 30.0, "B2": 2515.0}
     assert bus_prices(tmp_path)[1]["B2"] == 900_000.0
+
+
+def test_team_generators_show_as_an_offset_in_the_bus_tooltip(tmp_path):
+    folder = tmp_path / "gen"
+    folder.mkdir()
+    lines = [
+        f"{period},team-a,site-g,2,30.0,20.0,0,0,10.0\n" for period in range(2)
+    ] + [f"{period},team-b,site-h,3,5.0,0,0,0,5.0\n" for period in range(2)]
+    (folder / "site_net_withdrawal.csv").write_text(WITHDRAWAL_HEADER + "".join(lines), encoding="utf-8")
+    generation = team_generation_by_bus([folder])
+    assert generation == {"2": 20.0}
+    svg = render_svg(
+        positions={"1": (0.0, 0.0), "2": (1.0, 0.0), "3": (0.0, 1.0)},
+        branches=[MapBranch("b1", "1", "2", 100.0)],
+        connection_by_bus={"2": 30.0, "3": 5.0},
+        base_load_by_bus={"2": 4.0},
+        generation_by_bus=generation,
+    )
+    assert "covered by team generators: 20.0 MW" in svg
+    assert "served by the grid: 14.0 MW" in svg
+    assert svg.count("covered by team generators") == 1
