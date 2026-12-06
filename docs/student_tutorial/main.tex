@@ -353,9 +353,12 @@ made in two submissions (\cref{fig:timeline}).
 \begin{itemize}[leftmargin=*]
   \item Submission 1 connects sites to the grid with the representative base
     load.
-  \item In Submission 2, the load that every team connected in Submission 1
-    is \alert{part of the base load}: it is already on the grid and is not
-    re-evaluated. You submit \alert{only new sites}, and they compete for the
+  \item In Submission 2, every site that a team connected in Submission 1
+    stays on the grid: its generator keeps running at full size, its load net
+    of that generator is \alert{part of the base load}, and its battery stays
+    connected, dispatched by the grid operator together with the Submission 2
+    batteries to serve only its own team's load at that bus (Submission 1 and
+    Submission 2 sites alike). Submission 1 sites are not re-scored. You submit \alert{only new sites}, and they compete for the
     room that is left.
   \item Each site is scored once, in the submission where it is built, for its
     ten-year value.
@@ -809,7 +812,8 @@ would the Week 1 results tell you about how other teams actually behave?
 The evaluator solves a DCOPF on the ACTIVSg2000 network for each of the 120
 representative hours, with all teams' sites added. The existing network,
 generators, and base loads come from the representative data package (in
-Submission 2, the base load also contains the Submission 1 sites). \Cref{fig:site}
+Submission 2, the base load also contains the Submission 1 sites, and their
+batteries are dispatched with yours). \Cref{fig:site}
 shows what one row of your CSV adds at a bus $k$.
 
 \begin{figure}[htbp]
@@ -824,20 +828,19 @@ shows what one row of your CSV adds at a bus $k$.
 For a site at bus $k$ in period $t$, the evaluator adds:
 \begin{itemize}[leftmargin=*]
   \item a fixed load $\alpha C$ (normally $\alpha \in [0,1]$, cf. Section~\ref{sec:projection});
-  \item a private generator $0 \le g_t \le G$ with the piecewise cost in \nameref{asg:scoring};
+  \item a private generator that \alert{always runs} at $g_t = \alpha G$ (it
+    offsets your load in every hour, whatever the grid price; $G \le C$), with
+    the piecewise cost in \nameref{asg:scoring};
   \item a battery with signed power $p_t$ (positive = discharge), limited by
     $-P \le p_t \le P$.
 \end{itemize}
-Your grid purchase rate in period $t$ is $\alpha C - g_t - p_t$. The generator and
-battery can only cover your own team's load at that bus; they cannot push power
-back into the grid.
+Your grid purchase rate in period $t$ is $\alpha C - g_t - p_t$. The
+battery can discharge at most your team's load at that bus net of your
+generation, so neither can push power back into the grid.
 
-All team generators have the same cost curve, so the dispatch can have
-several equally cheap solutions that differ only in which team generator runs.
-The evaluator then picks the one that runs equally priced generators at the
-same share of their capacity, as far as the network allows. This choice is
-unique, so your score does not depend on your \code{site_id}s or on the order
-of your rows.
+Because the generator always runs at $\alpha G$, its output does not depend
+on prices, on the other teams, on your \code{site_id}s or on the order of your
+rows.
 
 \subsection{Storage}
 Each battery follows the model below, with hourly steps and 100\% efficiency.
@@ -1599,14 +1602,13 @@ where teams crowd. Shortlist buses with a large hosting capacity
 (\cref{sec:hc}), keep your request comfortably below it to leave room for other
 teams, and preview the same capacity at several of them.
 
-\alert{Private generation?} Your generator may run in every hour and be as
-large as your site, so it is both \alert{backup for the tight hours} and, with
-$G = C$, a way to run entirely off the grid. At \$80/MWh or more it costs more
-than baseline grid energy (about \$18/MWh), so the grid operator runs it only
-when the grid cannot serve you or is more expensive; in uncongested hours it
-sits idle and its \$2.0M/MW capital buys insurance. A generator also makes
-your site need less of the network per MW served, which the allocation
-rewards (\cref{sec:projection}). Look at how your bus's hosting capacity
+\alert{Private generation?} Your generator offsets your load: it runs at its
+full allocated size in \alert{every hour}, and with $G = C$ the site runs
+entirely off the grid. At \$80/MWh or more it costs more than baseline grid
+energy (about \$18/MWh, and free in Week 2), and it runs even when the grid is
+cheaper. In exchange the site asks the grid only for $C - G$, so it needs less
+of the network per MW served, which the allocation rewards
+(\cref{sec:projection}). Look at how your bus's hosting capacity
 varies over the day before you size one (\cref{sec:hc}).
 
 \alert{Storage?} Baseline prices differ between buses but barely move over the
@@ -1820,10 +1822,15 @@ teams have learned from the results too.
   Only in Week 3, in both submissions, at the LMP. Weeks 1 and 2 have no
   energy cost.
 \item[Can I schedule my battery or sell power from my generator?]
-  No. The evaluator dispatches both, and they can only serve your own load.
+  No. Your generator always runs at its allocated size, the grid operator
+  dispatches your battery, and both serve only your own load.
 \item[What happens to my Submission 1 sites in Submission 2?]
-  They become part of the base load: already connected, and already scored for
-  their ten-year value. Your Submission 2 file lists only new sites.
+  They stay connected and are already scored for their ten-year value. Their
+  generators keep running at full size, and their load net of those
+  generators becomes part of the base load. Their batteries stay on the grid,
+  dispatched together with the Submission 2 batteries; a battery serves only
+  its own team's load at its bus, which includes your Submission 2 sites
+  there. Your Submission 2 file lists only new sites.
 \item[Can I resize or move a site in Submission 2?]
   No. You can only add new sites, generators, and batteries.
 \item[What happens if my file is invalid?]
@@ -1963,16 +1970,16 @@ all teams' sites, which is why your service depends on where everyone else
 builds.
 
 \alert{With a private generator.} A site at bus $k$ with load $L$ and a
-private generator $0 \le g_t \le G$ shows the grid only its net
-withdrawal $L - g_t$. The plan is feasible if and only if, in every period,
-some $g_t \in [0, G]$ gives $L - g_t \le \mathrm{HC}_{k,t}$, so
+private generator $G \le L$ that always runs shows the grid only its net
+withdrawal $L - G$. The plan is feasible if and only if $L - G \le
+\mathrm{HC}_{k,t}$ in every period, so
 \[
   \mathrm{HC}^{G}_k = \min_t \mathrm{HC}_{k,t} + G .
 \]
 This is exact when the generator is always available; outages, ramp limits, or
-fuel limits make it smaller. The generator runs only when the grid is short or
-when its cost is below the local price, and you pay for it through capital and
-an operating cost of at least \$80/MWh.
+fuel limits make it smaller. The generator runs in every hour, whatever the
+local price, and you pay for it through capital and an operating cost of at
+least \$80/MWh.
 
 \alert{With storage: the periods become coupled.} A battery at bus $k$ with
 power $P$, energy $B$, signed output $u_t$ (positive means discharging), and
@@ -2159,16 +2166,24 @@ subject to, for every period $t=24(d-1)+h$:
     + \mathbf s_t - \mathbf d_t && \text{(net injections)},\\
   & \mathbf 1^{\top} \mathbf p_t = 0 && \text{(system balance)},\\
   & \mathbf f_t = \Phi\,\mathbf p_t,\quad |\mathbf f_t| \le \mathbf F && \text{(DC flow, limits)},\\
-  & \mathbf p^{\min} \le \mathbf p^{\mathrm g}_t \le \mathbf p^{\max},\qquad 0 \le q^m_{s,t} \le w^m \alpha_s G_s && \forall s, m,\\
+  & \mathbf p^{\min} \le \mathbf p^{\mathrm g}_t \le \mathbf p^{\max},\qquad q^m_{s,t} = w^m \alpha_s G_s && \forall s, m,\\
   & e_{s,d,h} = e_{s,d,h-1} - \Delta t\, u_{s,t},\quad 0 \le e_{s,d,h} \le \alpha_s B_s && \forall s,\\
   & |u_{s,t}| \le \alpha_s P_s,\quad \Delta t\, u_{s,t} \le e_{s,d,h-1} && \forall s,\\
   & e_{s,d,0} = 0.5\, \alpha_s B_s, \qquad e_{s,d,24} = 0.5\, \alpha_s B_s && \forall s,d,\\
-  & \sum_{s \in \text{team } i,\ k(s)=n} u_{s,t} \le \sum_{s \in \text{team } i,\ k(s)=n} \alpha_s C_s && \forall i, n,
+  & \sum_{s \in \text{team } i,\ k(s)=n} u_{s,t} \le \sum_{s \in \text{team } i,\ k(s)=n} \alpha_s (C_s - G_s) && \forall i, n,
 \end{align*}
 where the last constraint keeps a
-team's batteries from discharging more than that team's load at a bus (a
-team's generators are limited the same way). A generator may run in every
-hour. Batteries couple the 24 hours within each representative day, but
+team's batteries from discharging more than that team's load at a bus net of
+its generation. Each team generator is \alert{must-run}: its segments are
+fixed at their full allocated widths in every hour, so it lowers the net load
+at its bus and does not respond to prices; its cost term is a constant and
+does not change the dispatch. In Submission 2 the Submission 1 generators
+still run at their full allocated size (their output is netted out of the
+base load), and the Submission 1 batteries are in the same problem, with their
+allocated sizes and the same daily cycle. A Submission 1 battery still belongs
+to its team: in the last constraint it joins that team's batteries at its bus,
+and the right-hand side adds the team's Submission 1 load there net of
+generation. Submission 1 assets are not scored again. Batteries couple the 24 hours within each representative day, but
 not different days. The evaluator therefore solves one independent linear
 program per day; each day starts and ends at half charge. How it solves these
 daily problems quickly is the subject of \cref{app:benders}. The grid operator (instructor) solves it exactly. The
@@ -2201,8 +2216,9 @@ that period $t$'s day stands for, $A = 7.02$),
 \end{align*}
 where the energy cost applies in Week 3 only, and ``new'' means built in this
 submission. Capital is not discounted. In Submission 2, the base load
-$\mathbf d_t$ also contains the hourly net grid withdrawal of every Submission 1
-site, taken from the Submission 1 dispatch.
+$\mathbf d_t$ also contains the hourly load of every Submission 1 site net of
+its generator, $\alpha_s (C_s - G_s)$; the Submission 1 batteries are
+dispatched in the same problem, as described above.
 
 \subsection{Solving a day quickly: Benders decomposition}\label{app:benders}
 
@@ -2287,8 +2303,8 @@ Site $s$ with fraction $\alpha_s$ is treated exactly as if you had submitted
 \[
   \alpha_s C_s,\quad \alpha_s G_s,\quad \alpha_s P_s,\quad \alpha_s B_s :
 \]
-its load is $\alpha_s C_s$ in every period, its generator may produce up to
-$\alpha_s G_s$, and its battery is $\alpha_s P_s$\MW{} and $\alpha_s B_s$\MWh,
+its load is $\alpha_s C_s$ in every period, its generator produces
+$\alpha_s G_s$ in every period, and its battery is $\alpha_s P_s$\MW{} and $\alpha_s B_s$\MWh,
 starting and ending each day at $\alpha_s B_s/2$. Capital is charged on the
 scaled capacities. Different sites of the same team can get different
 fractions.
@@ -2964,7 +2980,7 @@ Planning horizon & 10 years at 7\% & A data center runs for about ten years; per
 Representative days & 5 days, 120 hours & Four medoid days from clustering the daily load profiles of one year of hourly ACTIVSg2000-based data, plus the peak-load day; weights sum to 365.\\
 Site cost & \$25M/MW & Cost of building an AI data center per MW of IT load: about \$10.7M/MW for the building and up to \$25M/MW with AI fit-out~\cite{jll2026dc}, or \$21--31M/MW including servers~\cite{morganstanley2024dc}.\\
 Generator capital & \$2.0M/MW & Installed cost of on-site gas engines and aeroderivative turbines for data centers, about \$1,700--2,000/kW~\cite{rabobank2026btm}; EIA reference costs are in the same range~\cite{eia2024generatorcosts}.\\
-Generator cap & $G \le C$, any hours & A site may carry its whole load on its own generator, which may run in every hour; with $G = C$ it can run off the grid. This makes off-grid operation the reference plan for the absolute points.\\
+Generator cap & $G \le C$, must-run & A site may carry its whole load on its own generator, which runs in every hour; with $G = C$ it can run off the grid. This makes off-grid operation the reference plan for the absolute points.\\
 Team cap & 1.5\,GW per submission & An instructional limit on each team's total connection capacity, so that scores stay bounded and comparable with the reference plan. With every generator available the peak-hour generation reserve is about 18\,GW, so ten teams at the cap (15\,GW) stay below it: transmission lines, not total generation, decide where load fits.\\
 Generator operating cost & \$80/150/250 per MWh & A rising cost curve for on-site gas generation with a diesel-backup premium; the exact shape is instructional~\cite{eia2025heatrate}.\\
 Storage capital & \$400k/MW + \$250k/MWh & Rounded from the 2028 moderate projection for four-hour batteries~\cite{nrel2023bess}; \$1.4M per MW of four-hour storage.\\

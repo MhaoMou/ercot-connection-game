@@ -353,10 +353,18 @@ def test_submission_two_runs_on_base_load_plus_submission_one_withdrawal(tmp_pat
     capsys.readouterr()
     derived = s2_out / "base_load_artifact"
     base = _demand_rows(DEMO)
-    expected = {row["period_index"]: row["net_withdrawal_mw"] for row in rows}
+    # Submission 1 load net of its must-run generator (20 - 8 MW) is base
+    # demand; its 2 MW / 8 MWh battery is carried into the dispatch instead.
+    assert all(row["generation_mw"] == pytest.approx(8.0) for row in rows)
+    expected = {row["period_index"]: row["load_mw"] - row["generation_mw"] for row in rows}
     assert [float(row["13"]) for row in _demand_rows(derived)] == pytest.approx(
         [float(base[period]["13"]) + expected[period] for period in range(120)], abs=1e-5
     )
+    from tools.activsg2000.carried_storage import read_carried_storage
+
+    carried = read_carried_storage(derived)
+    assert [storage[1:] for storage in carried.storages] == [("team-a", "13", 2.0, 8.0)]
+    assert carried.owner_load("team-a", "13", 0) == pytest.approx(12.0)
     evaluation = json.loads((s2_out / "evaluation.json").read_text(encoding="utf-8"))
     scores = {score["team_id"]: score for score in evaluation["team_scores"]}
     assert scores["team-b"]["feasible"] and scores["team-b"]["energy_cost"] > 0

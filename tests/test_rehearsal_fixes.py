@@ -134,6 +134,9 @@ def _write_withdrawal_output(root: Path, mw_by_period: list[float]) -> Path:
         writer.writerow(SITE_NET_WITHDRAWAL_FIELDS)
         for period, mw in enumerate(mw_by_period):
             writer.writerow((period, "team-a", "site-a1", BUS, mw, 0.0, 0.0, 0.0, mw))
+    (root / "site_storage.csv").write_text(
+        "team_id,site_id,storage_id,bus_id,power_mw,energy_mwh\n", encoding="utf-8"
+    )
     return root
 
 
@@ -405,3 +408,29 @@ def test_unresolved_highs_solve_is_retried_without_presolve():
     assert [(run["presolve"], run["simplex_strategy"]) for run in stubborn.runs] == [
         ("on", 1), ("off", 1), ("on", 4)
     ]
+
+
+def test_base_load_validation_dispatches_carried_batteries(tmp_path):
+    # Hour 0 is 2 MW over the bus limit with batteries idle; a carried
+    # 5 MW / 20 MWh battery at the bus (half full at the start of the day)
+    # covers it and recharges later that day, so the base load is feasible.
+    limit = _hosting_limit_mw()
+    withdrawal = _withdrawal(limit + 2.0)
+    with pytest.raises(BaseLoadValidationError):
+        materialize_base_load_artifact(DEMO, withdrawal, tmp_path / "idle")
+    storages = [("s1:team-a:bat", "team-a", BUS, 5.0, 20.0)]
+    owner_loads = [(t, "team-a", BUS, value) for t, value in enumerate(withdrawal[BUS])]
+    manifest = materialize_base_load_artifact(
+        DEMO, withdrawal, tmp_path / "carried", carried_storages=storages, carried_owner_loads=owner_loads
+    )
+    assert manifest["validation_status"] == "passed"
+    assert manifest["validation"]["battery_supported_periods"] == [PERIOD]
+    # A battery too small to cover the gap does not hide a real infeasibility.
+    with pytest.raises(BaseLoadValidationError):
+        materialize_base_load_artifact(
+            DEMO,
+            withdrawal,
+            tmp_path / "small",
+            carried_storages=[("s1:team-a:bat", "team-a", BUS, 1.0, 4.0)],
+            carried_owner_loads=owner_loads,
+        )

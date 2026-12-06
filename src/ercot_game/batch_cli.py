@@ -21,9 +21,11 @@ from .batch_evaluation import (
 )
 from .base_load import (
     BaseLoadValidationError,
+    carried_storage_from_submission1,
+    grid_load_by_bus,
     materialize_base_load_artifact,
-    net_withdrawal_by_bus,
     read_site_net_withdrawal,
+    read_site_storage,
     site_ids_by_team,
 )
 from .round_coordinator import ClassroomRoundInput, evaluate_classroom
@@ -579,14 +581,19 @@ def _build_base_load(
 ) -> list[dict]:
     """Write (and validate) the Submission 2 base-load artifact; return the withdrawal rows."""
     withdrawal_rows = read_site_net_withdrawal(base_load_from)
+    storages, owner_loads = carried_storage_from_submission1(
+        withdrawal_rows, read_site_storage(base_load_from), horizon
+    )
     try:
         manifest = materialize_base_load_artifact(
             artifact_dir,
-            net_withdrawal_by_bus(withdrawal_rows, horizon),
+            grid_load_by_bus(withdrawal_rows, horizon),
             derived_dir,
             provenance={"submission_1_output": str(base_load_from)},
             validate=validate,
             workers=workers,
+            carried_storages=storages,
+            carried_owner_loads=owner_loads,
         )
     except BaseLoadValidationError:
         raise

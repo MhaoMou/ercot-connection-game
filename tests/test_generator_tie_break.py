@@ -87,7 +87,9 @@ def _outputs_by_bus(dispatch, plans) -> list[dict[tuple[str, str], float]]:
     ]
 
 
-def test_equal_generators_at_different_buses_share_equally(tmp_path) -> None:
+def test_equal_generators_at_different_buses_both_run_in_full(tmp_path) -> None:
+    # Team generators are must-run load offsets: each runs at min(G, load)
+    # even though the 75 MW grid generator is cheaper and has room.
     artifact = _artifact(tmp_path / "toy")
     plans = (
         _plan("team-a", _site("s", "2", 50.0, 30.0, "g")),
@@ -98,11 +100,10 @@ def test_equal_generators_at_different_buses_share_equally(tmp_path) -> None:
     for period in dispatch.periods:
         a = period.generator_dispatch_mw_by_team["team-a"]["g"]
         b = period.generator_dispatch_mw_by_team["team-b"]["g"]
-        # 100 MW of load, 75 MW of grid: the 25 MW gap is split evenly.
-        assert (a, b) == pytest.approx((12.5, 12.5), abs=1e-6)
+        assert (a, b) == pytest.approx((30.0, 30.0), abs=1e-6)
 
 
-def test_unequal_capacities_at_different_buses_split_pro_rata(tmp_path) -> None:
+def test_unequal_capacities_at_different_buses_run_at_capacity(tmp_path) -> None:
     artifact = _artifact(tmp_path / "toy")
     plans = (
         _plan("team-a", _site("s", "2", 50.0, 40.0, "g")),
@@ -110,16 +111,13 @@ def test_unequal_capacities_at_different_buses_split_pro_rata(tmp_path) -> None:
     )
     dispatch = evaluate_plans_with_prepared_dcopf(artifact, plans, period_indices=PERIODS)
     for period in dispatch.periods:
-        a = period.generator_dispatch_mw_by_team["team-a"]["g"]
-        b = period.generator_dispatch_mw_by_team["team-b"]["g"]
-        assert a == pytest.approx(2.0 * b, abs=1e-6)
-        assert a + b == pytest.approx(25.0, abs=1e-6)
+        assert period.generator_dispatch_mw_by_team["team-a"]["g"] == pytest.approx(40.0, abs=1e-6)
+        assert period.generator_dispatch_mw_by_team["team-b"]["g"] == pytest.approx(20.0, abs=1e-6)
 
 
-def test_split_keeps_cost_and_line_limits(tmp_path) -> None:
-    # Bus 3's line carries at most 35 MW, so team-b must cover at least 15 MW
-    # itself: the even split (12.5 each) is not feasible, and the closest
-    # feasible split is 10 / 15.  The cost stays at the LP optimum.
+def test_must_run_keeps_line_limits_and_charges_the_cost_curve(tmp_path) -> None:
+    # Bus 3's line carries at most 35 MW; with both generators at 30 MW the
+    # line carries team-b's 20 MW net load.  Fuel is the full cost curve.
     artifact = _artifact(tmp_path / "toy", line_13_mw=35.0)
     plans = (
         _plan("team-a", _site("s", "2", 50.0, 30.0, "g")),
@@ -129,11 +127,9 @@ def test_split_keeps_cost_and_line_limits(tmp_path) -> None:
     for period in dispatch.periods:
         a = period.generator_dispatch_mw_by_team["team-a"]["g"]
         b = period.generator_dispatch_mw_by_team["team-b"]["g"]
-        assert a + b == pytest.approx(25.0, abs=1e-6)
-        assert (a, b) == pytest.approx((10.0, 15.0), abs=1e-6)
-        assert abs(period.dcopf.flow_mw_by_branch["br13"]) <= 35.0 + 1e-6
-        # Both 80 $/MWh segments (7.5 MW each) are full; 10 MW comes from the 150 $/MWh ones.
-        assert _fuel(a, 30.0) + _fuel(b, 30.0) == pytest.approx(15.0 * 80.0 + 10.0 * 150.0, abs=1e-4)
+        assert (a, b) == pytest.approx((30.0, 30.0), abs=1e-6)
+        assert abs(period.dcopf.flow_mw_by_branch["br13"]) == pytest.approx(20.0, abs=1e-6)
+        assert _fuel(a, 30.0) + _fuel(b, 30.0) == pytest.approx(2 * (7.5 * 80.0 + 15.0 * 150.0 + 7.5 * 250.0))
 
 
 @pytest.mark.parametrize(

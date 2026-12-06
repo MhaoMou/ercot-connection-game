@@ -1,14 +1,18 @@
 """Submission 1 sites as fixed base load for Submission 2.
 
 In the ten-year release every Submission 1 site of every team becomes part
-of the base load of Submission 2: its hourly net grid withdrawal (site load
-served minus its own private generation and battery net discharge) is added
-to the bus demand of the representative package.  Those sites are not
-re-evaluated, re-scored, re-projected or re-dispatched in Submission 2.
+of the base load of Submission 2: its hourly load served minus its own
+must-run generation is added to the bus demand of the representative
+package.  Its batteries stay on the grid and are dispatched centrally in
+Submission 2 together with the Submission 2 batteries (see
+``tools.activsg2000.carried_storage``).  Submission 1 sites are not
+re-scored or re-projected in Submission 2.
 
-The batch writer records the per-site withdrawal in ``site_net_withdrawal.csv``;
-:func:`materialize_base_load_artifact` turns it into a derived scenario
-artifact whose ``demand_bus.csv`` is base demand plus that withdrawal.
+The batch writer records the per-site withdrawal in ``site_net_withdrawal.csv``
+and the allocated batteries in ``site_storage.csv``;
+:func:`materialize_base_load_artifact` turns them into a derived scenario
+artifact whose ``demand_bus.csv`` is base demand plus the Submission 1 load net
+of generation, with the batteries in ``carried_storage.csv``.
 """
 
 from __future__ import annotations
@@ -183,6 +187,130 @@ def site_ids_by_team(rows: Iterable[Mapping[str, Any]]) -> dict[str, frozenset[s
     return {team_id: frozenset(sites) for team_id, sites in sorted(result.items())}
 
 
+SITE_STORAGE_FILE = "site_storage.csv"
+SITE_STORAGE_FIELDS = ("team_id", "site_id", "storage_id", "bus_id", "power_mw", "energy_mwh")
+
+
+def site_storage_rows(evaluation: Any) -> list[dict[str, Any]]:
+    """One row per allocated battery of every scored (feasible) team."""
+    plans = {plan.team_id: plan for plan in getattr(evaluation, "evaluated_plans", ())}
+    rows: list[dict[str, Any]] = []
+    for team_id in sorted(_team_dispatches(evaluation)):
+        plan = plans.get(team_id)
+        if plan is None:
+            continue
+        sites = _site_capacities(plan)
+        for storage in sorted(plan.storages, key=lambda item: item.storage_id):
+            if storage.power_mw <= 0.0 or storage.energy_mwh <= 0.0:
+                continue
+            bus_id = sites[storage.connection_id][0]
+            rows.append(
+                {
+                    "team_id": team_id,
+                    "site_id": storage.connection_id,
+                    "storage_id": storage.storage_id,
+                    "bus_id": bus_id,
+                    "power_mw": float(storage.power_mw),
+                    "energy_mwh": float(storage.energy_mwh),
+                }
+            )
+    return rows
+
+
+def write_site_storage(rows: Sequence[Mapping[str, Any]], path: str | Path) -> None:
+    with Path(path).open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=SITE_STORAGE_FIELDS, lineterminator="\n")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({field: row[field] for field in SITE_STORAGE_FIELDS})
+
+
+def read_site_storage(path: str | Path) -> list[dict[str, Any]]:
+    """Read a Submission 1 ``site_storage.csv`` (file or output directory)."""
+    source = Path(path)
+    if source.is_dir():
+        source = source / SITE_STORAGE_FILE
+    if not source.is_file():
+        raise ValueError(
+            f"Submission 1 output has no {SITE_STORAGE_FILE}: {source}; "
+            "rerun Submission 1 with this evaluator version"
+        )
+    rows = []
+    with source.open(newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        if tuple(reader.fieldnames or ()) != SITE_STORAGE_FIELDS:
+            raise ValueError(f"{source} has an unexpected header")
+        for row in reader:
+            parsed: dict[str, Any] = {field: row[field] for field in SITE_STORAGE_FIELDS[:4]}
+            for field in SITE_STORAGE_FIELDS[4:]:
+                value = float(row[field])
+                if not math.isfinite(value) or value < 0:
+                    raise ValueError(f"{source}: {field} must be finite and non-negative")
+                parsed[field] = value
+            rows.append(parsed)
+    return rows
+
+
+def grid_load_by_bus(rows: Iterable[Mapping[str, Any]], horizon: int) -> dict[str, list[float]]:
+    """Sum each site's load net of its must-run generation per bus and period.
+
+    Battery charge and discharge are left out: the batteries are carried
+    into the Submission 2 dispatch instead.
+    """
+    result: dict[str, list[float]] = {}
+    for row in rows:
+        period_index = int(row["period_index"])
+        if not 0 <= period_index < horizon:
+            raise ValueError(f"withdrawal period {period_index} is outside the horizon {horizon}")
+        values = result.setdefault(str(row["bus_id"]), [0.0] * horizon)
+        values[period_index] += float(row["load_mw"]) - float(row["generation_mw"])
+    return result
+
+
+def carried_storage_from_submission1(
+    withdrawal_rows: Iterable[Mapping[str, Any]],
+    storage_rows: Iterable[Mapping[str, Any]],
+    horizon: int,
+) -> tuple[list[tuple[str, str, str, float, float]], list[tuple[int, str, str, float]]]:
+    """Submission 1 batteries and their owners' net load, for the derived artifact.
+
+    Returns ``(storages, owner_loads)``: ``(storage_id, owner_id, bus_id,
+    power_mw, energy_mwh)`` per battery, owned by its Submission 1 team, and
+    ``(period_index, owner_id, bus_id, owner_load_mw)`` for every owner and bus
+    with a battery, where the owner load is the team's Submission 1 load at the
+    bus net of its generation (the Submission 2 dispatch adds the team's
+    Submission 2 load there).
+    """
+    from tools.activsg2000.carried_storage import carried_storage_id
+
+    storages = []
+    owner_buses: set[tuple[str, str]] = set()
+    for row in storage_rows:
+        team_id = str(row["team_id"])
+        storages.append(
+            (
+                carried_storage_id(team_id, str(row["storage_id"])),
+                team_id,
+                str(row["bus_id"]),
+                float(row["power_mw"]),
+                float(row["energy_mwh"]),
+            )
+        )
+        owner_buses.add((team_id, str(row["bus_id"])))
+    load: dict[tuple[int, str, str], float] = {}
+    for row in withdrawal_rows:
+        key = (str(row["team_id"]), str(row["bus_id"]))
+        if key not in owner_buses:
+            continue
+        period_index = int(row["period_index"])
+        if not 0 <= period_index < horizon:
+            raise ValueError(f"withdrawal period {period_index} is outside the horizon {horizon}")
+        index = (period_index, key[0], key[1])
+        load[index] = load.get(index, 0.0) + float(row["load_mw"]) - float(row["generation_mw"])
+    owner_loads = [(period, owner, bus, max(value, 0.0)) for (period, owner, bus), value in sorted(load.items())]
+    return sorted(storages), owner_loads
+
+
 def net_withdrawal_by_bus(rows: Iterable[Mapping[str, Any]], horizon: int) -> dict[str, list[float]]:
     """Sum site withdrawals per bus into one value per period."""
     result: dict[str, list[float]] = {}
@@ -225,8 +353,16 @@ def materialize_base_load_artifact(
     validate: bool = True,
     tolerance_mw: float = BASE_LOAD_VALIDATION_TOLERANCE_MW,
     workers: int = 1,
+    carried_storages: Sequence[tuple[str, str, str, float, float]] = (),
+    carried_owner_loads: Sequence[tuple[int, str, str, float]] = (),
 ) -> dict[str, Any]:
     """Write a scenario artifact whose demand is base demand plus withdrawal.
+
+    ``carried_storages`` and ``carried_owner_loads`` (see
+    :func:`carried_storage_from_submission1`) are written as the artifact's
+    carried batteries, which the Submission 2 dispatch and allocation
+    dispatch centrally.  Validation solves each period with them idle and
+    re-checks the day of any failed period with them dispatched.
 
     The source must be a ``demand_bus.csv`` artifact (the representative
     package).  A bus whose total would turn negative (a Submission 1 site
@@ -288,6 +424,16 @@ def materialize_base_load_artifact(
             values.append(f"{total:.{_DEMAND_DECIMALS}f}")
         rows.append([raw[0], *values])
     _write_demand(output, header, rows)
+    from tools.activsg2000.carried_storage import (
+        CARRIED_OWNER_LOAD_FILE,
+        CARRIED_STORAGE_FILE,
+        write_carried_storage,
+    )
+
+    for name in (CARRIED_STORAGE_FILE, CARRIED_OWNER_LOAD_FILE):
+        (output / name).unlink(missing_ok=True)
+    if carried_storages:
+        write_carried_storage(output, carried_storages, carried_owner_loads)
 
     manifest = {
         key: value
@@ -298,14 +444,18 @@ def materialize_base_load_artifact(
         {
             "validation_status": "pending",
             "description": (
-                "Submission 2 base load: the source scenario plus the hourly net grid "
-                "withdrawal of every Submission 1 site."
+                "Submission 2 base load: the source scenario plus the hourly load of every "
+                "Submission 1 site net of its must-run generator; Submission 1 batteries "
+                "are in carried_storage.csv and are dispatched centrally."
             ),
             "submission_2_base_load": {
                 "source_artifact": str(source_manifest.get("package_version")),
                 "source_demand_sha256": sha256_file(demand_path),
                 "withdrawal_bus_count": len(withdrawal_mw_by_bus),
                 "added_energy_mwh_per_period_sum": round(added_mwh, 6),
+                "carried_storage_count": len(carried_storages),
+                "carried_storage_power_mw": round(sum(item[3] for item in carried_storages), 6),
+                "carried_storage_energy_mwh": round(sum(item[4] for item in carried_storages), 6),
                 "floored_points": floored,
                 **dict(provenance or {}),
             },
@@ -330,6 +480,11 @@ def materialize_base_load_artifact(
         manifest["validation"] = {"method": _VALIDATION_METHOD, "error": str(exc)}
         _write_manifest(output, manifest)
         raise
+    battery_supported: list[int] = []
+    if failures and carried_storages:
+        # The Submission 1 dispatch may have needed its batteries in these
+        # hours; they are carried, so check those days with them dispatched.
+        failures, battery_supported = _battery_supported_failures(output, failures, horizon)
     if adjustments and not failures:
         column = {bus_id: index for index, bus_id in enumerate(bus_columns, start=1)}
         for item in adjustments:
@@ -360,6 +515,7 @@ def materialize_base_load_artifact(
         ],
         "tolerance_adjusted_period_count": len({item["period_index"] for item in adjustments}),
         "tolerance_adjusted_total_mw": round(sum(abs(item["change_mw"]) for item in adjustments), 9),
+        "battery_supported_periods": battery_supported,
     }
     if failures:
         validation["failed_periods"] = failures
@@ -382,10 +538,66 @@ def materialize_base_load_artifact(
 
 
 _VALIDATION_METHOD = (
-    "strict single-period DCOPF of every period with the carried base load; a period that "
-    "does not solve is accepted only after a demand change within tolerance_mw at the "
-    "withdrawal buses"
+    "strict single-period DCOPF of every period with the carried base load and the carried "
+    "batteries idle; a period that does not solve is accepted if its day solves with the "
+    "carried batteries dispatched (exact daily LP), or after a demand change within "
+    "tolerance_mw at the withdrawal buses"
 )
+
+
+def _battery_supported_failures(
+    output: Path, failures: list[dict[str, Any]], horizon: int
+) -> tuple[list[dict[str, Any]], list[int]]:
+    """Drop the failed periods whose day is feasible with the carried batteries.
+
+    Returns the remaining failures and the periods that the batteries make
+    feasible.
+    """
+    from tools.activsg2000.carried_storage import read_carried_storage
+    from tools.activsg2000.dcopf import (
+        DCOPFInfeasible,
+        DCOPFUnresolved,
+        StorageDispatchAsset,
+        clear_prepared_artifact_cache,
+        solve_prepared_daily_blocks,
+    )
+
+    carried = read_carried_storage(output)
+    if carried is None or horizon % 24:
+        return failures, []
+    clear_prepared_artifact_cache()
+    assets = tuple(
+        StorageDispatchAsset(
+            storage_id=storage_id,
+            team_id=owner_id,
+            bus_id=bus_id,
+            power_mw=power_mw,
+            energy_mwh=energy_mwh,
+            initial_soc_mwh=0.5 * energy_mwh,
+        )
+        for storage_id, owner_id, bus_id, power_mw, energy_mwh in carried.storages
+    )
+    supported_days = []
+    for day in sorted({int(item["period_index"]) // 24 for item in failures}):
+        periods = tuple(range(24 * day, 24 * day + 24))
+        try:
+            result = solve_prepared_daily_blocks(
+                output,
+                period_indices=periods,
+                storage_assets=assets,
+                owner_load_mw_by_team=carried.owner_loads_by_period(periods),
+                storage_solver="monolithic",
+                block_hours=24,
+            )
+        except (DCOPFInfeasible, DCOPFUnresolved):
+            continue
+        if getattr(result, "status", None) == "optimal":
+            supported_days.append(day)
+    remaining = [item for item in failures if int(item["period_index"]) // 24 not in supported_days]
+    supported = sorted(
+        {int(item["period_index"]) for item in failures if int(item["period_index"]) // 24 in supported_days}
+    )
+    return remaining, supported
 
 
 def _validate_period(

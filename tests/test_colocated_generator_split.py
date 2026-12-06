@@ -11,7 +11,6 @@ pytest.importorskip("highspy")
 from ercot_game.batch_evaluation import generator_energy_mwh_by_day
 from ercot_game.csv_submission import TEAM_GENERATOR_COST_CURVE
 from ercot_game.models import ConnectionPlan, GeneratorPlan, TeamPlan
-from tools.activsg2000 import plan_adapter
 from tools.activsg2000.dcopf import clear_prepared_artifact_cache
 from tools.activsg2000.plan_adapter import evaluate_plans_with_prepared_dcopf
 
@@ -85,52 +84,31 @@ ROUTES = (pytest.param({}, id="hourly"),)
 
 
 @pytest.mark.parametrize("kwargs", ROUTES)
-def test_identical_colocated_teams_get_identical_outcomes(tmp_path, monkeypatch, kwargs) -> None:
+def test_identical_colocated_teams_get_identical_outcomes(tmp_path, kwargs) -> None:
     artifact = _artifact(tmp_path / "toy")
     plans = (_plan("team-a", 50.0, 30.0), _plan("team-b", 50.0, 30.0))
     solved = evaluate_plans_with_prepared_dcopf(artifact, plans, period_indices=PERIODS, **kwargs)
-
-    # Reference: the solver's own (degenerate) split.
-    monkeypatch.setattr(
-        plan_adapter, "_colocated_generator_tie_break", lambda dcopfs, *a, **k: (tuple(dcopfs), ())
-    )
-    raw = evaluate_plans_with_prepared_dcopf(artifact, plans, period_indices=PERIODS, **kwargs)
-    raw_a, raw_b = (_team_metrics(raw, plan) for plan in plans)
-    # The split is degenerate: only the bus total is pinned down.
-    assert raw_a["generation"] + raw_b["generation"] == pytest.approx(50.0 * DAYS)
-
     a, b = (_team_metrics(solved, plan) for plan in plans)
     assert a == pytest.approx(b, abs=1e-6)
-    assert a["generation"] == pytest.approx(25.0 * DAYS)
+    # Must-run: each generator offsets 30 MW of its site's load in every hour.
+    assert a["generation"] == pytest.approx(30.0 * HORIZON)
     assert solved.generator_split_fallbacks == ()
-    # Bus totals, LMPs, flows and the objective are unchanged by the tie-break.
-    for new, old in zip(solved.periods, raw.periods):
-        assert _bus_total(new) == pytest.approx(_bus_total(old), abs=1e-9)
-        assert new.dcopf.balance_dual_by_bus == old.dcopf.balance_dual_by_bus
-        assert new.dcopf.flow_mw_by_branch == old.dcopf.flow_mw_by_branch
-        assert new.dcopf.objective_cost == old.dcopf.objective_cost
-        new_cost = sum(_fuel(new.generator_dispatch_mw_by_team[p.team_id]["gen-1"], 30.0) for p in plans)
-        old_cost = sum(_fuel(old.generator_dispatch_mw_by_team[p.team_id]["gen-1"], 30.0) for p in plans)
-        assert new_cost == pytest.approx(old_cost, abs=1e-6)
     for plan in plans:
-        assert generator_energy_mwh_by_day(solved, plan.team_id)["gen-1"] == pytest.approx([25.0] * DAYS)
+        assert generator_energy_mwh_by_day(solved, plan.team_id)["gen-1"] == pytest.approx([30.0 * 24] * DAYS)
 
 
 @pytest.mark.parametrize("kwargs", ROUTES)
-def test_unequal_capacities_get_proportional_shares(tmp_path, kwargs) -> None:
+def test_unequal_capacities_run_at_capacity(tmp_path, kwargs) -> None:
     artifact = _artifact(tmp_path / "toy")
     plans = (_plan("team-a", 50.0, 40.0), _plan("team-b", 50.0, 20.0))
     dispatch = evaluate_plans_with_prepared_dcopf(artifact, plans, period_indices=PERIODS, **kwargs)
     for period in dispatch.periods:
-        a = period.generator_dispatch_mw_by_team["team-a"]["gen-1"]
-        b = period.generator_dispatch_mw_by_team["team-b"]["gen-1"]
-        assert a == pytest.approx(2.0 * b, abs=1e-9)
-        assert a + b == pytest.approx(25.0 if period.period_index % 24 in (18, 19) else 0.0, abs=1e-6)
+        assert period.generator_dispatch_mw_by_team["team-a"]["gen-1"] == pytest.approx(40.0, abs=1e-9)
+        assert period.generator_dispatch_mw_by_team["team-b"]["gen-1"] == pytest.approx(20.0, abs=1e-9)
 
 
-def test_own_load_cap_redistributes_to_the_other_generator(tmp_path) -> None:
-    # team-a's site is only 10 MW, so its generator may serve at most 10 MW;
-    # proportional shares (25 x 30/60 = 12.5 each) are water-filled to 10/15.
+def test_generator_is_capped_at_its_own_site_load(tmp_path) -> None:
+    # team-a's site is only 10 MW, so its 30 MW generator runs at 10 MW.
     artifact = _artifact(tmp_path / "toy")
     plans = (_plan("team-a", 10.0, 30.0), _plan("team-b", 90.0, 30.0))
     dispatch = evaluate_plans_with_prepared_dcopf(artifact, plans, period_indices=PERIODS)
@@ -138,8 +116,4 @@ def test_own_load_cap_redistributes_to_the_other_generator(tmp_path) -> None:
     for period in dispatch.periods:
         a = period.generator_dispatch_mw_by_team["team-a"]["gen-1"]
         b = period.generator_dispatch_mw_by_team["team-b"]["gen-1"]
-        if period.period_index % 24 in (18, 19):
-            assert (a, b) == pytest.approx((10.0, 15.0), abs=1e-6)
-        else:
-            assert a + b == pytest.approx(0.0, abs=1e-9)
-        assert a <= 10.0 + 1e-9
+        assert (a, b) == pytest.approx((10.0, 30.0), abs=1e-6)

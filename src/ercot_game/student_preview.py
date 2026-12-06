@@ -356,9 +356,12 @@ def _has_submission_2_base_load(artifact_dir: Path) -> bool:
 def _submission_2_base_load(args: argparse.Namespace, scratch: Path):
     """Return reserved Submission 1 site IDs; repoint the artifact like the evaluator."""
     from .base_load import (
+        SITE_STORAGE_FILE,
+        carried_storage_from_submission1,
+        grid_load_by_bus,
         materialize_base_load_artifact,
-        net_withdrawal_by_bus,
         read_site_net_withdrawal,
+        read_site_storage,
         site_ids_by_team,
     )
     from .batch_cli import _is_representative
@@ -378,13 +381,22 @@ def _submission_2_base_load(args: argparse.Namespace, scratch: Path):
     if args.submission_number != 2:
         raise ValueError("--base-load-from applies to --submission-number 2")
     rows = read_site_net_withdrawal(args.base_load_from)
+    storage_source = Path(args.base_load_from)
+    has_storage_file = (
+        storage_source / SITE_STORAGE_FILE if storage_source.is_dir() else storage_source.with_name(SITE_STORAGE_FILE)
+    ).is_file()
+    storages, owner_loads = carried_storage_from_submission1(
+        rows, read_site_storage(args.base_load_from) if has_storage_file else (), args.horizon
+    )
     derived = scratch / "base_load_artifact"
     materialize_base_load_artifact(
         args.artifact_dir,
-        net_withdrawal_by_bus(rows, args.horizon),
+        grid_load_by_bus(rows, args.horizon),
         derived,
         provenance={"submission_1_output": str(args.base_load_from), "preview": True},
         validate=False,
+        carried_storages=storages,
+        carried_owner_loads=owner_loads,
     )
     args.artifact_dir = derived
     return site_ids_by_team(rows)

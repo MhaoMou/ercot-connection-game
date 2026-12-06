@@ -2169,6 +2169,7 @@ def _serialized_period(period: Any) -> dict[str, Any]:
             str(team_id): _sorted_mapping(values)
             for team_id, values in sorted((getattr(period, "storage_soc_mwh_by_team", None) or {}).items(), key=lambda item: str(item[0]))
         },
+        "carried_storage_net_mw": _sorted_mapping(getattr(period, "carried_storage_net_mw", None)),
         "generation_mw": _sorted_mapping(getattr(dcopf, "generation_mw", None)),
         "flow_mw_by_branch": flow_by_branch,
         "balance_dual_by_bus": balance_dual_by_bus,
@@ -2662,6 +2663,12 @@ def write_batch_outputs(
         withdrawal_path = root / SITE_NET_WITHDRAWAL_FILE
         write_site_net_withdrawal(site_net_withdrawal_rows(evaluation), withdrawal_path)
         generated_paths.append(withdrawal_path)
+        # Allocated batteries: carried into the Submission 2 dispatch.
+        from .base_load import SITE_STORAGE_FILE, site_storage_rows, write_site_storage
+
+        storage_path = root / SITE_STORAGE_FILE
+        write_site_storage(site_storage_rows(evaluation), storage_path)
+        generated_paths.append(storage_path)
 
     selected_periods = _period_audit_payloads(
         evaluation,

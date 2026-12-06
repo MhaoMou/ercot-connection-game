@@ -7,12 +7,15 @@ allocation solves
 
 * stage 1: maximize the total grid request served, ``sum_i alpha_i w_i`` with
   ``w_i = C_i - G_i``, subject to the DCOPF of every period (load
-  ``alpha_i C_i`` served in every period, the site's generator up to
-  ``alpha_i G_i`` and its storage within ``alpha_i P_i`` and ``alpha_i B_i``,
-  each team's generator and storage serving only that team's load at the
-  bus).  A site's own generator is behind the meter: it serves the site, so
-  only ``C_i - G_i`` counts as a request to the grid.  Storage is dispatched
-  by the grid operator and is not subtracted;
+  ``alpha_i L_{i,t}`` served in every period, the site's must-run generator
+  offsetting ``alpha_i min(G_i, L_{i,t})`` of it, and its storage within
+  ``alpha_i P_i`` and ``alpha_i B_i``, each team's storage discharging at most
+  that team's load net of its generation at the bus).  A site's own
+  generator is behind the meter: it serves the site, so only ``C_i - G_i``
+  counts as a request to the grid.  Storage is dispatched by the grid
+  operator and is not subtracted.  Batteries carried from Submission 1
+  (``carried_storage.csv`` of the artifact) are in every day's LP at their
+  fixed size;
 * stage 2 (tie-break): among the stage-1 optima, minimize
   ``sum_i w_i (1 - alpha_i)^2``.  The objective is strictly convex in alpha,
   so the allocation is unique and does not depend on the solver's choice
@@ -40,6 +43,7 @@ from dataclasses import dataclass
 import math
 from pathlib import Path
 
+from .carried_storage import CarriedStorage, read_carried_storage
 from .dcopf import (
     DCOPFUnresolved,
     _highs,
@@ -118,11 +122,16 @@ class _DayModel:
         solver_backend: str = "highs",
         solver_threads: int = 1,
         active_offsets: frozenset[int] | None = None,
+        carried: CarriedStorage | None = None,
+        period_indices: Sequence[int] = (),
     ) -> None:
         if solver_backend not in {"highs", "gurobi"}:
             raise ValueError("solver_backend must be 'highs' or 'gurobi'")
         self.backend = solver_backend
         self.solved = False
+        self.carried = carried
+        self.carried_soc: dict[str, int] = {}
+        self.period_indices = tuple(period_indices)
         angle_scale = 1000.0
         inf = math.inf
 
@@ -170,6 +179,10 @@ class _DayModel:
         for index, site in enumerate(sites):
             if site.generator_mw > 0.0 or site.storage_power_mw > 0.0:
                 owners.setdefault((site.team_id, site.bus_id), [])
+        # A carried battery serves its team's load at its bus, Submission 1
+        # and Submission 2 together: one owner row per (team, bus).
+        for _storage_id, owner_id, bus_id, _power, _energy in (self.carried.storages if self.carried else ()):
+            owners.setdefault((owner_id, bus_id), [])
         for index, site in enumerate(sites):
             if (site.team_id, site.bus_id) in owners:
                 owners[(site.team_id, site.bus_id)].append(index)
@@ -235,17 +248,14 @@ class _DayModel:
         for index, site in enumerate(sites):
             alpha = self.alpha_columns[index]
             load = site.load_mw_by_period[offset]
+            # The site's generator is must-run: it offsets alpha * min(G, load)
+            # of the site's load in every period.
+            net_load = load - min(max(site.generator_mw, 0.0), load)
             if balance is not None:
-                add(balance[site.bus_id], alpha, -load)
+                add(balance[site.bus_id], alpha, -net_load)
             owner = owner_rows.get((site.team_id, site.bus_id))
             if owner is not None:
-                add(owner, alpha, -load)
-            if site.generator_mw > 0.0:
-                generation = column(0.0, inf)
-                if balance is not None:
-                    add(balance[site.bus_id], generation, 1.0)
-                add(owner, generation, 1.0)
-                row(-inf, 0.0, {generation: 1.0, alpha: -site.generator_mw})
+                add(owner, alpha, -net_load)
             if site.storage_power_mw > 0.0:
                 power = column(-inf, inf)  # positive discharges
                 soc = column(0.0, inf)
@@ -265,8 +275,32 @@ class _DayModel:
                 if position == last:
                     row(0.0, 0.0, {soc: 1.0, alpha: -0.5 * site.storage_energy_mwh})
                 previous_soc[index] = soc
-        for coefficients in owner_rows.values():
-            row(-inf, 0.0, coefficients)
+        owner_rhs: dict[tuple[str, str], float] = {}
+        if self.carried is not None:
+            # Submission 1 batteries carried into this dispatch: fixed size,
+            # half full at the start and end of the day, discharging at most
+            # their team's load at the bus net of must-run generation (the
+            # Submission 1 part is a constant on the right-hand side).
+            for storage_id, owner_id, bus_id, power_mw, energy_mwh in self.carried.storages:
+                power = column(-power_mw, power_mw)
+                soc = column(0.0, energy_mwh)
+                if balance is not None:
+                    add(balance[bus_id], power, 1.0)
+                add(owner_rows[(owner_id, bus_id)], power, 1.0)
+                energy = {soc: 1.0, power: time_step_hours}
+                if position == 0:
+                    row(0.5 * energy_mwh, 0.5 * energy_mwh, energy)
+                else:
+                    add(energy, self.carried_soc[storage_id], -1.0)
+                    row(0.0, 0.0, energy)
+                if position == last:
+                    row(0.5 * energy_mwh, 0.5 * energy_mwh, {soc: 1.0})
+                self.carried_soc[storage_id] = soc
+                owner_rhs[(owner_id, bus_id)] = self.carried.owner_load(
+                    owner_id, bus_id, self.period_indices[offset]
+                )
+        for key, coefficients in owner_rows.items():
+            row(-inf, owner_rhs.get(key, 0.0), coefficients)
 
     def _load_gurobi(self, solver_threads: int) -> None:
         import gurobipy as gp
@@ -403,7 +437,8 @@ class _Day:
         self.sites = sites
         self.offsets = tuple(offsets)
         self.options = dict(time_step_hours=time_step_hours, base_mva=100.0, solver_backend=solver_backend,
-                            solver_threads=solver_threads)
+                            solver_threads=solver_threads, carried=read_carried_storage(artifact_root),
+                            period_indices=tuple(period_indices))
         self.full_model = None
         if screened_hours is None or screened_hours >= len(self.offsets):
             self.active = None
@@ -662,7 +697,9 @@ def allocate_sites(
     if not period_indices:
         raise ValueError("period_indices must not be empty")
     sites = tuple(site for site in sites if site.capacity_mw > 0.0)
-    has_storage = any(site.storage_power_mw > 0.0 for site in sites)
+    has_storage = any(site.storage_power_mw > 0.0 for site in sites) or (
+        read_carried_storage(artifact_dir) is not None
+    )
     if block_periods <= 0 or (has_storage and len(period_indices) % block_periods):
         raise ValueError("storage needs period_indices that split into whole blocks")
     for site in sites:

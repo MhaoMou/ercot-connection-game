@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from ercot_game.models import ConnectionPlan, GeneratorPlan, StoragePlan, TeamPlan
 from ercot_game.csv_submission import TEAM_GENERATOR_COST_CURVE
 
+from .carried_storage import CarriedStorage, read_carried_storage
 from .dcopf import (
     DCOPFBendersDiagnostics,
     DCOPFInfeasible,
@@ -59,6 +60,8 @@ class BatchPeriodResult:
     storage_charge_mw_by_team: dict[str, dict[str, float]] | None = None
     storage_discharge_mw_by_team: dict[str, dict[str, float]] | None = None
     storage_soc_mwh_by_team: dict[str, dict[str, float]] | None = None
+    # Carried (Submission 1) batteries: net discharge MW (negative charges).
+    carried_storage_net_mw: dict[str, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -309,11 +312,10 @@ def evaluate_plan_with_prepared_dcopf(
     Connection ``bus_id`` values must be source-artifact bus IDs. A connection
     contributes ``capacity_mw * profile[t]`` to its bus demand, or constant
     ``capacity_mw`` when its legacy-compatible profile is empty. Student
-    generators are local candidate generators at the corresponding connection
-    bus. Their aggregate capacity is capped by the team's local net load at
-    that bus in each requested period. This is an adapter-level contract; it
-    does not change the existing browser evaluator's abstract planning-model
-    semantics.
+    generators are must-run load offsets at their connection bus: each runs
+    at ``min(G, connection load)`` in every period, whatever its cost (see
+    :func:`_student_generators`).  Batteries may discharge at most the
+    team's load net of that generation at the bus.
     """
     _validate_period_indices(period_indices)
     plan = normalize_plan_for_adapter(plan, horizon=max(period_indices) + 1)
@@ -332,9 +334,9 @@ def evaluate_plan_with_prepared_dcopf(
             _student_generators(
                 ordered_generators,
                 connection_by_id,
-                base_demand_by_period[offset],
+                period_index,
             )
-            for offset in range(len(period_indices))
+            for period_index in period_indices
         )
         storage_assets = tuple(
             StorageDispatchAsset(
@@ -353,7 +355,12 @@ def evaluate_plan_with_prepared_dcopf(
             additional_demand_mw_by_period=base_demand_by_period,
             additional_generators_by_period=candidates_by_period,
             storage_assets=storage_assets,
-            owner_load_mw_by_team={plan.team_id: base_demand_by_period},
+            owner_load_mw_by_team={
+                plan.team_id: tuple(
+                    _net_of_must_run(base_demand_by_period[offset], candidates_by_period[offset])
+                    for offset in range(len(period_indices))
+                )
+            },
             time_step_hours=time_step_hours,
         )
         if len(horizon_result.periods) != len(period_indices):
@@ -391,7 +398,7 @@ def evaluate_plan_with_prepared_dcopf(
             candidates = _student_generators(
                 ordered_generators,
                 connection_by_id,
-                demand_by_bus,
+                period_index,
             )
             dispatch = solve_prepared_period(
                 artifact_dir,
@@ -503,9 +510,11 @@ def evaluate_plans_with_prepared_dcopf(
         or storage_recourse_workers <= 0
     ):
         raise ValueError("storage_recourse_workers must be a positive integer")
-    if any(plan.storages for plan in ordered_plans):
+    carried = read_carried_storage(artifact_dir) if Path(artifact_dir).is_dir() else None
+    if carried is not None or any(plan.storages for plan in ordered_plans):
         return _evaluate_batch_with_central_storage(
             artifact_dir,
+            carried=carried,
             ordered_plans=ordered_plans,
             team_ids=team_ids,
             connection_by_team=connection_by_team,
@@ -560,7 +569,7 @@ def evaluate_plans_with_prepared_dcopf(
             for candidate in _student_generators(
                 tuple(sorted(plan.generators, key=lambda item: item.generator_id)),
                 connection_by_team[plan.team_id],
-                net_demand_by_team[plan.team_id],
+                period_index,
                 id_prefix=(plan.team_id,),
             )
         )
@@ -690,11 +699,14 @@ def _evaluate_batch_with_central_storage(
     storage_wall_time_limit_seconds: float | None = 1500.0,
     storage_max_iterations: int = 200,
     storage_boundary_mode: str = "half_year_terminal_floor",
+    carried: CarriedStorage | None = None,
 ) -> BatchDispatchResult:
     """Build one joint horizon solve and attribute storage only to its owner.
 
     Storage-bearing batches use exact Benders by default; ``monolithic``
     solves one exact LP per day (daily cycles) or one LP for the horizon.
+    ``carried`` batteries (Submission 1 batteries in Submission 2) are
+    dispatched in the same solve; they belong to no scored team.
     """
     base_demand_by_team: dict[str, tuple[dict[str, float], ...]] = {}
     for plan in ordered_plans:
@@ -725,32 +737,27 @@ def _evaluate_batch_with_central_storage(
         all(not connection.profile for connection in ordered_connections_by_team[plan.team_id])
         for plan in ordered_plans
     )
+
+    def team_candidates(plan: TeamPlan, period_index: int) -> tuple[Generator, ...]:
+        return _student_generators(
+            tuple(sorted(plan.generators, key=lambda item: item.generator_id)),
+            connection_by_team[plan.team_id],
+            period_index,
+            id_prefix=(plan.team_id,),
+        )
+
     if constant_generators:
-        constant_candidates = tuple(
-            candidate
-            for plan in ordered_plans
-            for candidate in _student_generators(
-                tuple(sorted(plan.generators, key=lambda item: item.generator_id)),
-                connection_by_team[plan.team_id],
-                base_demand_by_team[plan.team_id][0],
-                id_prefix=(plan.team_id,),
-            )
-        )
-        candidates_by_period = (constant_candidates,) * len(period_indices)
+        constant_by_team = {plan.team_id: team_candidates(plan, period_indices[0]) for plan in ordered_plans}
+        candidates_by_team_by_period = (constant_by_team,) * len(period_indices)
     else:
-        candidates_by_period = tuple(
-            tuple(
-                candidate
-                for plan in ordered_plans
-                for candidate in _student_generators(
-                    tuple(sorted(plan.generators, key=lambda item: item.generator_id)),
-                    connection_by_team[plan.team_id],
-                    base_demand_by_team[plan.team_id][period_offset],
-                    id_prefix=(plan.team_id,),
-                )
-            )
-            for period_offset in range(len(period_indices))
+        candidates_by_team_by_period = tuple(
+            {plan.team_id: team_candidates(plan, period_index) for plan in ordered_plans}
+            for period_index in period_indices
         )
+    candidates_by_period = tuple(
+        tuple(candidate for plan in ordered_plans for candidate in by_team[plan.team_id])
+        for by_team in candidates_by_team_by_period
+    )
 
     storage_records: list[tuple[str, str, str, str, float, float, float]] = []
     used_solver_storage_ids: set[str] = set()
@@ -787,9 +794,52 @@ def _evaluate_batch_with_central_storage(
         for team_id, _storage_id, solver_storage_id, bus_id, power_mw, energy_mwh, initial_soc in storage_records
     )
     owner_load_mw_by_team = {
-        team_id: base_demand_by_team[team_id]
+        team_id: tuple(
+            _net_of_must_run(
+                base_demand_by_team[team_id][period_offset],
+                candidates_by_team_by_period[period_offset][team_id],
+            )
+            for period_offset in range(len(period_indices))
+        )
         for team_id in team_ids
     }
+    carried_records: tuple[tuple[str, str, float, float], ...] = ()
+    if carried is not None:
+        taken = used_solver_storage_ids | set(team_ids)
+        clash = sorted({storage_id for storage_id, *_rest in carried.storages} & taken)
+        if clash:
+            raise ValueError(f"carried storage IDs clash with this submission: {', '.join(clash)}")
+        carried_records = tuple(
+            (storage_id, bus_id, power_mw, energy_mwh)
+            for storage_id, _owner_id, bus_id, power_mw, energy_mwh in carried.storages
+        )
+        storage_assets = storage_assets + tuple(
+            StorageDispatchAsset(
+                storage_id=storage_id,
+                team_id=owner_id,
+                bus_id=bus_id,
+                power_mw=power_mw,
+                energy_mwh=energy_mwh,
+                initial_soc_mwh=0.5 * energy_mwh,
+            )
+            for storage_id, owner_id, bus_id, power_mw, energy_mwh in carried.storages
+        )
+        # A carried battery belongs to its Submission 1 team and serves that
+        # team's whole load at its bus: its Submission 1 load net of
+        # generation plus, if the team built there again, its Submission 2
+        # load net of generation.  The solver groups batteries by (owner,
+        # bus), so the team's carried and new batteries share that limit.
+        for owner_id, loads in carried.owner_loads_by_period(period_indices).items():
+            current = owner_load_mw_by_team.get(owner_id, tuple({} for _ in period_indices))
+            owner_load_mw_by_team[owner_id] = tuple(
+                {
+                    bus_id: current[offset].get(bus_id, 0.0) + loads[offset].get(bus_id, 0.0)
+                    for bus_id in set(current[offset]) | set(loads[offset])
+                }
+                for offset in range(len(period_indices))
+            )
+        for _sid, owner_id, *_rest in carried.storages:
+            owner_load_mw_by_team.setdefault(owner_id, tuple({} for _ in period_indices))
     horizon_kwargs = dict(
         artifact_dir=artifact_dir,
         period_indices=period_indices,
@@ -820,7 +870,23 @@ def _evaluate_batch_with_central_storage(
                 storage_cycle_hours=daily_block_periods,
                 terminal_soc_policy="exact_half",
             )
-            horizon_result = solve_prepared_horizon_benders(**horizon_kwargs)
+            try:
+                horizon_result = solve_prepared_horizon_benders(**horizon_kwargs)
+            except DCOPFInfeasible:
+                # Benders starts from every battery idle; when some hour fits
+                # only with batteries discharging it stops there.  The exact
+                # daily LP decides feasibility with the batteries dispatched.
+                horizon_result = solve_prepared_daily_blocks(
+                    artifact_dir=artifact_dir,
+                    period_indices=period_indices,
+                    additional_demand_mw_by_period=aggregate_demand_by_period,
+                    additional_generators_by_period=candidates_by_period,
+                    storage_assets=storage_assets,
+                    owner_load_mw_by_team=owner_load_mw_by_team,
+                    time_step_hours=time_step_hours,
+                    storage_solver="monolithic",
+                    block_hours=daily_block_periods,
+                )
     else:
         solve_horizon = solve_prepared_horizon if storage_solver == "monolithic" else solve_prepared_horizon_benders
         if storage_solver == "benders":
@@ -844,6 +910,11 @@ def _evaluate_batch_with_central_storage(
     for dcopf in horizon_result.periods:
         injection: dict[str, float] = {}
         for _team_id, _storage_id, solver_storage_id, bus_id, _power, _energy, _soc in storage_records:
+            injection[bus_id] = injection.get(bus_id, 0.0) + (
+                dcopf.storage_discharge_mw.get(solver_storage_id, 0.0)
+                - dcopf.storage_charge_mw.get(solver_storage_id, 0.0)
+            )
+        for solver_storage_id, bus_id, _power, _energy in carried_records:
             injection[bus_id] = injection.get(bus_id, 0.0) + (
                 dcopf.storage_discharge_mw.get(solver_storage_id, 0.0)
                 - dcopf.storage_charge_mw.get(solver_storage_id, 0.0)
@@ -936,6 +1007,15 @@ def _evaluate_batch_with_central_storage(
                 storage_charge_mw_by_team=storage_charge_by_team,
                 storage_discharge_mw_by_team=storage_discharge_by_team,
                 storage_soc_mwh_by_team=storage_soc_by_team,
+                carried_storage_net_mw=(
+                    {
+                        solver_storage_id: dcopf.storage_discharge_mw.get(solver_storage_id, 0.0)
+                        - dcopf.storage_charge_mw.get(solver_storage_id, 0.0)
+                        for solver_storage_id, _bus, _power, _energy in carried_records
+                    }
+                    if carried_records
+                    else None
+                ),
             )
         )
 
@@ -1223,32 +1303,56 @@ def _connection_load(connection: ConnectionPlan, period_index: int) -> float:
 def _student_generators(
     generators: Sequence[GeneratorPlan],
     connection_by_id: dict[str, ConnectionPlan],
-    local_net_load_by_bus: dict[str, float],
+    period_index: int,
     *,
     id_prefix: tuple[str, ...] = (),
 ) -> tuple[Generator, ...]:
-    remaining_by_bus = {
-        bus_id: max(load_mw, 0.0) for bus_id, load_mw in local_net_load_by_bus.items()
-    }
+    """A team's generators in one period, each fixed at its must-run output.
+
+    A site's generator offsets the site's own load: it runs at
+    ``min(G, site load)`` in every period, whatever its cost and the grid
+    price.  Its output is split into the three cost segments (filled in cost
+    order) only to price it; every segment is fixed (``p_min = p_max``), so
+    the generators change the dispatch only by lowering the net load at
+    their bus.
+    """
+    remaining_by_connection: dict[str, float] = {}
     candidates: list[Generator] = []
     for generator in generators:
         connection = connection_by_id[generator.connection_id]
-        bus_id = connection.bus_id
-        remaining = remaining_by_bus.get(bus_id, 0.0)
+        remaining = remaining_by_connection.get(
+            connection.connection_id, max(_connection_load(connection, period_index), 0.0)
+        )
+        output = min(max(generator.capacity_mw, 0.0), remaining)
+        remaining_by_connection[connection.connection_id] = remaining - output
         for segment, (fraction, cost) in enumerate(TEAM_GENERATOR_COST_CURVE, start=1):
-            capacity_mw = min(generator.capacity_mw * fraction, remaining)
-            remaining = max(remaining - capacity_mw, 0.0)
+            capacity_mw = min(generator.capacity_mw * fraction, output)
+            output = max(output - capacity_mw, 0.0)
             candidates.append(
                 Generator(
                     generator_id=_student_generator_segment_id(*id_prefix, generator.generator_id, segment=segment),
-                    bus_id=bus_id,
-                    p_min_mw=0.0,
+                    bus_id=connection.bus_id,
+                    p_min_mw=capacity_mw,
                     p_max_mw=capacity_mw,
                     marginal_cost_per_mwh=cost,
                 )
             )
-        remaining_by_bus[bus_id] = remaining
     return tuple(candidates)
+
+
+def _must_run_by_bus(candidates: Sequence[Generator]) -> dict[str, float]:
+    """Fixed team generation per bus."""
+    by_bus: dict[str, float] = {}
+    for candidate in candidates:
+        by_bus[candidate.bus_id] = by_bus.get(candidate.bus_id, 0.0) + candidate.p_max_mw
+    return by_bus
+
+
+def _net_of_must_run(load_by_bus: dict[str, float], candidates: Sequence[Generator]) -> dict[str, float]:
+    """A team's load at each bus net of its must-run generation: the most its
+    batteries may discharge there."""
+    must_run = _must_run_by_bus(candidates)
+    return {bus_id: max(load - must_run.get(bus_id, 0.0), 0.0) for bus_id, load in load_by_bus.items()}
 
 
 def _storage_schedule(
