@@ -276,15 +276,16 @@ def carried_storage_from_submission1(
 
     Returns ``(storages, owner_loads)``: ``(storage_id, owner_id, bus_id,
     power_mw, energy_mwh)`` per battery, owned by its Submission 1 team, and
-    ``(period_index, owner_id, bus_id, owner_load_mw)`` for every owner and bus
-    with a battery, where the owner load is the team's Submission 1 load at the
-    bus net of its generation (the Submission 2 dispatch adds the team's
-    Submission 2 load there).
+    ``(period_index, owner_id, bus_id, owner_load_mw)`` for every team and bus
+    with a Submission 1 site, where the owner load is the team's Submission 1
+    load at the bus net of its generation.  The Submission 2 dispatch adds the
+    team's Submission 2 load there, so a team's batteries at a bus (carried or
+    new) may serve its whole load at that bus, whether or not it built a
+    battery there in Submission 1.
     """
     from tools.activsg2000.carried_storage import carried_storage_id
 
     storages = []
-    owner_buses: set[tuple[str, str]] = set()
     for row in storage_rows:
         team_id = str(row["team_id"])
         storages.append(
@@ -296,12 +297,9 @@ def carried_storage_from_submission1(
                 float(row["energy_mwh"]),
             )
         )
-        owner_buses.add((team_id, str(row["bus_id"])))
     load: dict[tuple[int, str, str], float] = {}
     for row in withdrawal_rows:
         key = (str(row["team_id"]), str(row["bus_id"]))
-        if key not in owner_buses:
-            continue
         period_index = int(row["period_index"])
         if not 0 <= period_index < horizon:
             raise ValueError(f"withdrawal period {period_index} is outside the horizon {horizon}")
@@ -432,7 +430,7 @@ def materialize_base_load_artifact(
 
     for name in (CARRIED_STORAGE_FILE, CARRIED_OWNER_LOAD_FILE):
         (output / name).unlink(missing_ok=True)
-    if carried_storages:
+    if carried_storages or carried_owner_loads:
         write_carried_storage(output, carried_storages, carried_owner_loads)
 
     manifest = {

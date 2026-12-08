@@ -296,6 +296,10 @@ class _DayModel:
                 if position == last:
                     row(0.5 * energy_mwh, 0.5 * energy_mwh, {soc: 1.0})
                 self.carried_soc[storage_id] = soc
+            # A team's Submission 1 load at a bus (net of generation) counts
+            # in the limit of all its batteries there, carried or new, also
+            # where it carried no battery.
+            for owner_id, bus_id in owner_rows:
                 owner_rhs[(owner_id, bus_id)] = self.carried.owner_load(
                     owner_id, bus_id, self.period_indices[offset]
                 )
@@ -697,8 +701,9 @@ def allocate_sites(
     if not period_indices:
         raise ValueError("period_indices must not be empty")
     sites = tuple(site for site in sites if site.capacity_mw > 0.0)
+    carried = read_carried_storage(artifact_dir)
     has_storage = any(site.storage_power_mw > 0.0 for site in sites) or (
-        read_carried_storage(artifact_dir) is not None
+        carried is not None and bool(carried.storages)
     )
     if block_periods <= 0 or (has_storage and len(period_indices) % block_periods):
         raise ValueError("storage needs period_indices that split into whole blocks")

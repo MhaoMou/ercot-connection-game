@@ -15,10 +15,12 @@ The derived artifact lists them in two files:
   owner at each bus.
 
 ``owner_id`` is the team that built the battery.  A battery serves only its
-team's load: it may discharge at most the team's Submission 1 load at the bus
-net of generation plus, when the team builds there again, its Submission 2
-load net of generation (the Submission 2 dispatch and allocation add that
-part).  An artifact without these files carries nothing.
+team's load: a team's batteries at a bus, carried or new, may discharge at
+most the team's Submission 1 load at the bus net of generation plus, when the
+team builds there again, its Submission 2 load net of generation (the
+Submission 2 dispatch and allocation add that part).  The owner load file
+lists every team and bus with a Submission 1 site, including buses without a
+carried battery.  An artifact without these files carries nothing.
 """
 
 from __future__ import annotations
@@ -101,7 +103,7 @@ def read_carried_storage(artifact_dir: str | Path) -> CarriedStorage | None:
             owner_load.setdefault(row["owner_id"], {}).setdefault(row["bus_id"], {})[int(row["period_index"])] = _finite(
                 row["owner_load_mw"], load_path, "owner_load_mw"
             )
-    if not storages:
+    if not storages and not owner_load:
         return None
     return CarriedStorage(storages=tuple(sorted(storages)), owner_load_mw=owner_load)
 

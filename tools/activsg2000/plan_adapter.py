@@ -511,7 +511,7 @@ def evaluate_plans_with_prepared_dcopf(
     ):
         raise ValueError("storage_recourse_workers must be a positive integer")
     carried = read_carried_storage(artifact_dir) if Path(artifact_dir).is_dir() else None
-    if carried is not None or any(plan.storages for plan in ordered_plans):
+    if (carried is not None and carried.storages) or any(plan.storages for plan in ordered_plans):
         return _evaluate_batch_with_central_storage(
             artifact_dir,
             carried=carried,

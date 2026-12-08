@@ -163,7 +163,11 @@ def test_submission_1_rows_become_load_net_of_generation_and_carried_batteries(t
     assert grid_load_by_bus(rows, 2) == {"2": pytest.approx([40.0, 40.0])}
     storages, owner_loads = carried_storage_from_submission1(rows, storage, 2)
     assert storages == [("s1:team09:bat", "team09", "2", 5.0, 20.0)]
-    assert owner_loads == [(0, "team09", "2", 40.0), (1, "team09", "2", 40.0)]
+    # Every team with a Submission 1 site at the bus has an owner load there,
+    # with or without a battery (team05's generator covers its load).
+    assert owner_loads == [
+        (0, "team05", "2", 0.0), (0, "team09", "2", 40.0), (1, "team05", "2", 0.0), (1, "team09", "2", 40.0)
+    ]
     write_carried_storage(tmp_path, storages, owner_loads)
     carried = read_carried_storage(tmp_path)
     assert carried.storages == (("s1:team09:bat", "team09", "2", 5.0, 20.0),)
@@ -223,6 +227,45 @@ def test_allocation_lets_a_carried_battery_serve_its_team_new_site(tmp_path) -> 
         return result.alpha_by_site[("team-b", "s1")]
 
     assert alpha("team-b") == pytest.approx(0.60, abs=1e-4)
+    assert alpha("team-x") == pytest.approx(0.55, abs=1e-4)
+
+
+def _submission_1_load(artifact: Path, owner: str, load_mw: float) -> None:
+    """A Submission 1 site of ``owner`` at bus 2, with no carried battery."""
+    write_carried_storage(artifact, [], [(t, owner, "2", load_mw) for t in PERIODS])
+
+
+def test_submission_1_load_counts_where_the_team_carried_no_battery(tmp_path) -> None:
+    # team-b left 5 MW of Submission 1 load at bus 2 but no battery, and adds
+    # a 10 MW site with a 40 MW battery there: the battery may discharge up
+    # to 15 MW, its team's whole load at the bus.
+    artifact = _peaky(tmp_path / "net", bus_2=lambda t: 5.0)
+    _submission_1_load(artifact, "team-b", 5.0)
+    dispatch = evaluate_plans_with_prepared_dcopf(
+        artifact, (_plan("team-b", 10.0, power_mw=40.0),), period_indices=PERIODS, **STORAGE
+    )
+    discharge = [period.storage_discharge_mw_by_team["team-b"]["bat"] for period in dispatch.periods]
+    assert max(discharge) == pytest.approx(15.0, abs=1e-6)
+
+
+def test_allocation_counts_submission_1_load_where_the_team_carried_no_battery(tmp_path) -> None:
+    # Bus 2 room: 70 MW off-peak, 55 MW in hours 8-15.  team-b adds a 1 MW
+    # site with a 10 MW / 40 MWh battery; team-c adds a 100 MW site.  If
+    # team-b's 20 MW of Submission 1 load at the bus counts, its battery can
+    # discharge 5 MW in every peak hour and team-c gets alpha = 0.59; if not,
+    # the battery may discharge only 1 MW and team-c gets 0.55.
+    def alpha(owner: str) -> float:
+        artifact = _artifact(tmp_path / owner, bus_2=lambda t: 45.0 if t in PEAK else 30.0)
+        _submission_1_load(artifact, owner, 20.0)
+        sites = [
+            AllocationSite("team-b", "b", "2", 1.0, (1.0,) * HORIZON, storage_power_mw=10.0, storage_energy_mwh=40.0),
+            AllocationSite("team-c", "c", "2", 100.0, (100.0,) * HORIZON),
+        ]
+        result = allocate_sites(artifact, sites, period_indices=PERIODS, block_periods=24, solver_backend="highs")
+        assert result.alpha_by_site[("team-b", "b")] == pytest.approx(1.0, abs=1e-4)
+        return result.alpha_by_site[("team-c", "c")]
+
+    assert alpha("team-b") == pytest.approx(0.59, abs=1e-4)
     assert alpha("team-x") == pytest.approx(0.55, abs=1e-4)
 
 
