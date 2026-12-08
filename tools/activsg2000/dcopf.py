@@ -612,6 +612,59 @@ def _run_highs(highs) -> None:
             return
 
 
+def _gurobi_lp_is_infeasible(highs, solver_threads: int, time_limit_seconds: float | None = None) -> bool:
+    """Decide with Gurobi whether the LP held in ``highs`` is infeasible.
+
+    The LP is exported from HiGHS as is and only its feasibility is read:
+    the caller still solves feasible LPs with HiGHS, so reported dispatch
+    and prices do not depend on this check.  Proving a large LP infeasible
+    is much faster with Gurobi's parallel solvers than with serial HiGHS.
+    Raises :class:`DCOPFUnresolved` when Gurobi settles neither way.
+    """
+    import gurobipy as gp
+    import numpy as np
+    import scipy.sparse as sp
+
+    lp = highs.getLp()
+    ncol, nrow = int(lp.num_col_), int(lp.num_row_)
+    matrix = lp.a_matrix_
+    parts = (np.asarray(matrix.value_, dtype=float), np.asarray(matrix.index_), np.asarray(matrix.start_))
+    if "Rowwise" in str(matrix.format_):
+        a = sp.csr_matrix(parts, shape=(nrow, ncol))
+    else:
+        a = sp.csc_matrix(parts, shape=(nrow, ncol)).tocsr()
+
+    def bounds(values) -> "np.ndarray":
+        return np.clip(np.asarray(values, dtype=float), -gp.GRB.INFINITY, gp.GRB.INFINITY)
+
+    row_lower, row_upper = bounds(lp.row_lower_), bounds(lp.row_upper_)
+    with gp.Env(params={"OutputFlag": 0}) as env, gp.Model("horizon_feasibility", env=env) as model:
+        model.Params.Threads = solver_threads
+        # Separate "infeasible" from "unbounded" instead of INF_OR_UNBD.
+        model.Params.DualReductions = 0
+        if time_limit_seconds is not None:
+            model.Params.TimeLimit = max(0.001, float(time_limit_seconds))
+        x = model.addMVar(
+            ncol, lb=bounds(lp.col_lower_), ub=bounds(lp.col_upper_), obj=np.asarray(lp.col_cost_, dtype=float)
+        )
+        equal = row_lower == row_upper
+        lower_rows = ~equal & (row_lower > -gp.GRB.INFINITY)
+        upper_rows = ~equal & (row_upper < gp.GRB.INFINITY)
+        if equal.any():
+            model.addMConstr(a[equal], x, "=", row_lower[equal])
+        if lower_rows.any():
+            model.addMConstr(a[lower_rows], x, ">", row_lower[lower_rows])
+        if upper_rows.any():
+            model.addMConstr(a[upper_rows], x, "<", row_upper[upper_rows])
+        model.optimize()
+        status = model.Status
+        if status == gp.GRB.INFEASIBLE:
+            return True
+        if status in (gp.GRB.OPTIMAL, gp.GRB.SUBOPTIMAL):
+            return False
+        raise DCOPFUnresolved(f"Gurobi feasibility check unresolved: status {status}")
+
+
 def _validate(
     buses: tuple[Bus, ...], generators: tuple[Generator, ...], branches: tuple[Branch, ...]
 ) -> tuple[dict[str, Bus], str]:
@@ -2181,6 +2234,8 @@ def solve_dcopf_horizon(
     wall_time_limit_seconds: float | None = None,
     terminal_soc_policy: str = "minimum_half",
     _return_model: bool = False,
+    feasibility_backend: str = "highs",
+    solver_threads: int = 1,
 ) -> DCOPFHorizonResult:
     """Solve a coupled multi-period DCOPF with team-dedicated storage.
 
@@ -2493,6 +2548,12 @@ def solve_dcopf_horizon(
     if _return_model:
         return reusable_state
 
+    if feasibility_backend == "gurobi" and _gurobi_lp_is_infeasible(
+        highs, solver_threads, wall_time_limit_seconds
+    ):
+        # Gurobi proves infeasibility; a feasible LP is still solved by HiGHS
+        # below, so the reported dispatch and prices are the same either way.
+        raise DCOPFInfeasible("DCOPF horizon physically infeasible (Gurobi feasibility check)")
     if wall_time_limit_seconds is not None:
         highs.setOptionValue("time_limit", float(wall_time_limit_seconds))
     _run_highs(highs)
@@ -3816,8 +3877,15 @@ def solve_prepared_horizon(
     owner_load_mw_by_team: Mapping[str, Sequence[Mapping[str, float]]] | None = None,
     time_step_hours: float = 1.0,
     terminal_soc_policy: str = "minimum_half",
+    feasibility_backend: str = "highs",
+    solver_threads: int = 1,
 ) -> DCOPFHorizonResult:
-    """Solve prepared periods in one storage-coupled DCOPF model."""
+    """Solve prepared periods in one storage-coupled DCOPF model.
+
+    ``feasibility_backend="gurobi"`` first checks with Gurobi whether the LP
+    is infeasible (see :func:`_gurobi_lp_is_infeasible`); HiGHS solves it
+    otherwise.
+    """
     period_indices = tuple(period_indices)
     if not period_indices:
         raise ValueError("period_indices must not be empty")
@@ -3863,6 +3931,8 @@ def solve_prepared_horizon(
         time_step_hours=time_step_hours,
         base_mva=100.0,
         terminal_soc_policy=terminal_soc_policy,
+        feasibility_backend=feasibility_backend,
+        solver_threads=solver_threads,
     )
 
 
@@ -4051,6 +4121,8 @@ def solve_prepared_daily_blocks(
                 owner_load_mw_by_team=block_owner_loads if owner_load_mw_by_team is not None else None,
                 time_step_hours=time_step_hours,
                 terminal_soc_policy="exact_half",
+                feasibility_backend=resolve_solver_backend(solver_backend),
+                solver_threads=solver_threads,
             )
         else:
             block_result = solve_prepared_horizon_benders(

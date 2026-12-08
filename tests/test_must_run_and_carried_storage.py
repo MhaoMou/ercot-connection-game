@@ -224,3 +224,63 @@ def test_allocation_lets_a_carried_battery_serve_its_team_new_site(tmp_path) -> 
 
     assert alpha("team-b") == pytest.approx(0.60, abs=1e-4)
     assert alpha("team-x") == pytest.approx(0.55, abs=1e-4)
+
+
+def _gurobi_or_skip() -> None:
+    from tools.activsg2000.dcopf import gurobi_is_available
+
+    if not gurobi_is_available():
+        pytest.skip("Gurobi is not available")
+
+
+def test_gurobi_feasibility_check_leaves_a_feasible_horizon_to_highs(tmp_path) -> None:
+    _gurobi_or_skip()
+    from tools.activsg2000.dcopf import solve_prepared_horizon
+
+    artifact = _artifact(tmp_path / "net", bus_2=lambda t: 45.0 if t in PEAK else 30.0)
+    demand = ({"2": 50.0},) * HORIZON
+    highs = solve_prepared_horizon(artifact, period_indices=PERIODS, additional_demand_mw_by_period=demand)
+    checked = solve_prepared_horizon(
+        artifact,
+        period_indices=PERIODS,
+        additional_demand_mw_by_period=demand,
+        feasibility_backend="gurobi",
+        solver_threads=2,
+    )
+    # HiGHS solves both, so dispatch and prices are identical.
+    assert [p.generation_mw for p in checked.periods] == [p.generation_mw for p in highs.periods]
+    assert [p.balance_dual_by_bus for p in checked.periods] == [p.balance_dual_by_bus for p in highs.periods]
+
+
+def test_gurobi_feasibility_check_proves_a_horizon_infeasible(tmp_path) -> None:
+    _gurobi_or_skip()
+    from tools.activsg2000.dcopf import DCOPFInfeasible, solve_prepared_horizon
+
+    # 45 + 60 MW at bus 2 in the peak exceeds the 100 MW line.
+    artifact = _artifact(tmp_path / "net", bus_2=lambda t: 45.0 if t in PEAK else 30.0)
+    with pytest.raises(DCOPFInfeasible, match="Gurobi"):
+        solve_prepared_horizon(
+            artifact,
+            period_indices=PERIODS,
+            additional_demand_mw_by_period=({"2": 60.0},) * HORIZON,
+            feasibility_backend="gurobi",
+        )
+
+
+def test_plans_that_do_not_fit_even_with_batteries_fail_fast_with_gurobi(tmp_path) -> None:
+    _gurobi_or_skip()
+    from tools.activsg2000.dcopf import DCOPFInfeasible
+
+    # 15 MW short in the peak, but the battery has only 10 MW: the exact daily
+    # LP (after the Benders all-idle start fails) is infeasible, and Gurobi
+    # proves it, which sends the plans to the allocation.
+    artifact = _artifact(tmp_path / "net", bus_2=lambda t: 45.0 if t in PEAK else 30.0)
+    plan = _plan("team-b", 70.0, power_mw=10.0)
+    with pytest.raises(DCOPFInfeasible, match="Gurobi"):
+        evaluate_plans_with_prepared_dcopf(
+            artifact,
+            (plan,),
+            period_indices=PERIODS,
+            storage_boundary_mode="daily_exact_cycle",
+            storage_solver_backend="gurobi",
+        )

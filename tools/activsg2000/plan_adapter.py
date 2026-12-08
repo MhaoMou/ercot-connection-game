@@ -886,6 +886,11 @@ def _evaluate_batch_with_central_storage(
                     time_step_hours=time_step_hours,
                     storage_solver="monolithic",
                     block_hours=daily_block_periods,
+                    # Gurobi decides quickly when a day does not fit, which
+                    # sends the plans to the allocation; HiGHS solves the
+                    # days that fit.
+                    solver_backend=storage_solver_backend,
+                    solver_threads=max(storage_solver_threads, workers),
                 )
     else:
         solve_horizon = solve_prepared_horizon if storage_solver == "monolithic" else solve_prepared_horizon_benders
